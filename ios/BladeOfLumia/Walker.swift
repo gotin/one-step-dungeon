@@ -52,6 +52,8 @@ struct WalkRules: Decodable {
 	var swordItem: String = "1"
 	/// 床のルピー → 額面（段10）
 	var rupeeItems: [String: Int] = [:]
+	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
+	var shotWalls: [String] = []
 
 	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
 	/// 着地で立てないタイル（Web 版 game/game.js arrivalTileBlocked の「状態の無い」部分）

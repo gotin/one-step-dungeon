@@ -29,7 +29,7 @@ import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
 import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE } from '../shared/items.js';
-import { ENEMY_META } from '../shared/enemies.js';
+import { ENEMY_META, PROJECTILE_SPRITE } from '../shared/enemies.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
 	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
@@ -45,7 +45,7 @@ const OUT_DIR = resolve(process.argv[2] ?? join(REPO_DIR, 'ios/BladeOfLumia/Gene
 const SKIP_LAYERS = new Set(['test_mechanics']);
 
 // iPhone 版へ動きを移し終えた敵。ここに無い敵は iPhone 版では出ない（絵だけ置くと動かない的になる）
-const IOS_ENEMIES = [TILE.PATROL, TILE.CHASER];
+const IOS_ENEMIES = [TILE.PATROL, TILE.CHASER, TILE.SENTRY];
 
 const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
 for (const k of SKIP_LAYERS) delete map.layers[k];
@@ -120,6 +120,8 @@ usedPals.add('sword');
 for (const t of SWORD_TIERS) usedPals.add(t.pal);
 // 敵と HUD のハート（段7）
 for (const t of IOS_ENEMIES) part(ENEMY_META[t].sprite, ENEMY_META[t].pal);
+// 騎士が投げる槍（段12）。パレットは絵と同じ名前（game/projectile.js createProjEl）
+part(PROJECTILE_SPRITE.spear, PROJECTILE_SPRITE.spear);
 for (const h of ['heart', 'heartHalf', 'heartEmpty']) part(h, h);
 // 落とし物・財布・知らせの絵（段10）
 part('rupee', 'rupee');
@@ -177,22 +179,29 @@ const rules = {
 	swordItem: TILE.ITEM_SWORD,
 	// 床のルピー → 額面（同 ITEM_RUPEE / ITEM_RUPEE_LARGE・段10）
 	rupeeItems: { [TILE.ITEM_RUPEE]: RUPEE_VALUE.rupee, [TILE.ITEM_RUPEE_LARGE]: RUPEE_VALUE.rupeeBlue },
+	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
+	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 };
 console.log(write('rules.json', rules));
 // ── ⑤ 戦いの数値 ──────────────────────────────────────────────
 const enemies = {};
 for (const t of IOS_ENEMIES) {
 	const m = ENEMY_META[t];
-	// iPhone 版が知っている攻撃は体当たり（charge）だけ＝他の攻撃の敵を足したら気づけるように止める
-	if (m.attack?.type !== 'charge' || m.attacks) throw new Error(`iPhone 版が知らない攻撃: ${t}`);
+	// iPhone 版が知っている攻撃は体当たり（charge）と槍（spear）だけ＝他の攻撃の敵を足したら気づけるように止める
+	const type = m.attack?.type;
+	if (!['charge', 'spear'].includes(type) || m.attacks) throw new Error(`iPhone 版が知らない攻撃: ${t}`);
 	enemies[t] = {
 		name: m.name, hp: m.hp, atk: m.atk, def: m.def, speed: m.speed, sprite: m.sprite, pal: m.pal,
 		roam: m.roam ?? null,
-		slam: {
+		slam: type !== 'charge' ? null : {
 			range: m.attack.range ?? SLAM_RANGE,
 			windupMs: m.attack.windupMs ?? SLAM_WINDUP_MS,
 			cooldownMs: m.attack.cooldown ?? SLAM_COOLDOWN_MS,
 			freezeMs: m.attack.freezeMs ?? m.attackFreezeMs ?? MELEE_FREEZE_MS,
+		},
+		spear: type !== 'spear' ? null : {
+			range: m.attack.range, cooldownMs: m.attack.cooldown, speed: m.attack.projectileSpeed,
+			sprite: PROJECTILE_SPRITE.spear, pal: PROJECTILE_SPRITE.spear,
 		},
 	};
 }
