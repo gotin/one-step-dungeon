@@ -37,6 +37,8 @@ final class GameScene: SKScene {
 	/// 切った茂み（画面 "層/列,行" → セル "行,列" の集合）。Web 版 ss.cutBushes と同じく画面ごとに持つ
 	private var cutBushes: [String: Set<String>] = [:]
 	private var swordSprite: SKSpriteNode?
+	/// 下向きの構えで剣の上に重ねる拳（Web 版 combat.js DOWN_FIST）
+	private var fistSprite: SKSpriteNode?
 	private var swordButton: SKShapeNode?
 	private var swordTouches: Set<ObjectIdentifier> = []
 	/// 最後の update の時刻（タッチで振るときの「今」）
@@ -185,6 +187,7 @@ final class GameScene: SKScene {
 		b.addChild(h)
 		hero = h
 		swordSprite = nil
+		fistSprite = nil
 		b.setAnimFrame(animFrame)
 		placeHero(animated: false)
 		return b
@@ -235,6 +238,8 @@ final class GameScene: SKScene {
 		if swordSprite != nil, !swordClock.posing(at: currentTime) {
 			swordSprite?.removeFromParent()
 			swordSprite = nil
+			fistSprite?.removeFromParent()
+			fistSprite = nil
 			placeHero(animated: false)
 		}
 		// 構えている間は歩かない・向きも変えない（Web 版 movePlayer の _atkUntil）
@@ -301,7 +306,8 @@ final class GameScene: SKScene {
 	private static let swordGeo: [Dir: (spr: String, ox: CGFloat, oy: CGFloat, w: CGFloat, h: CGFloat, flipX: Bool, behind: Bool)] = {
 		let t: CGFloat = 0.24, l: CGFloat = 0.24 * 28 / 8
 		return [
-			.down: ("swordHeldDown", 0.47, 0.64, t, l, false, false),
+			// 下向きは柄を構えの拳の高さに置き、拳だけを剣の上に重ね直す（Web 版 DOWN_FIST・2027-01-01 ユーザー指摘で直した）
+			.down: ("swordHeldDown", 0.47, 0.72, t, l, false, false),
 			.up: ("swordHeldUp", 0.36, -0.34, t, l, false, true),
 			.right: ("swordHeldRight", 0.78, 0.61, l, t, false, false),
 			.left: ("swordHeldRight", -0.62, 0.61, l, t, true, false),
@@ -318,6 +324,20 @@ final class GameScene: SKScene {
 		n.zPosition = g.behind ? 99 : 101
 		board.addChild(n)
 		swordSprite = n
+
+		// 下向きは拳（勇者の絵の行25〜26・列18〜19）を勇者の絵から切り出して剣の上に置く（絵は描き足さない）
+		fistSprite?.removeFromParent()
+		fistSprite = nil
+		if w.dir == .down, let heroTex = hero?.texture {
+			let fx: CGFloat = 18 / 32, fy: CGFloat = 25 / 32, fs: CGFloat = 2 / 32
+			// テクスチャの座標は左下が原点
+			let f = SKSpriteNode(texture: SKTexture(rect: CGRect(x: fx, y: 1 - fy - fs, width: fs, height: fs), in: heroTex))
+			f.size = CGSize(width: fs * board.cell, height: fs * board.cell)
+			f.position = board.point(r: CGFloat(w.row) + fy + fs / 2, c: CGFloat(w.col) + fx + fs / 2)
+			f.zPosition = 102
+			board.addChild(f)
+			fistSprite = f
+		}
 	}
 
 	private func swordButtonHit(_ p: CGPoint) -> Bool {

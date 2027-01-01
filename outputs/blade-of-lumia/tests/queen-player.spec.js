@@ -19,7 +19,9 @@ test('絵の一式＝向き3つ×2コマ・構え3つ・32×32・色番号はパ
 
 // 2026-11-15 ユーザー指摘「横向きで攻撃をしたときの剣の位置が女王の手の位置より２ドットぐらい下」＝女王の横向きだけ上げる
 // （2 ドット → ユーザー「もう１ドット上にしてみて」→「良さそう」＝3 ドット）
-test('横向きの剣＝女王は勇者より 3 ドット（3/32 セル）上・下向きは同じ', async ({ page }) => {
+// 下向き：2027-01-01 ユーザー指摘「下向きの時に剣を握ってるようにみえない」で勇者だけ柄を拳の高さ（oy 0.72）へ下げ、
+// 拳を剣の上に重ねた（.sword-held-fist）。女王は手の位置が違う＝剣は旧位置（oy 0.64）のまま・拳は重ねない。
+test('横向きの剣＝女王は勇者より 3 ドット（3/32 セル）上・下向きは勇者だけ柄を拳へ下げて拳を重ねる', async ({ page }) => {
 	const swordTop = async (cleared, dir) => {
 		await page.goto(`${GAME_URL}?fromEditor=1&layer=field&stage=7,14&row=6&col=6&ps_weapon=1&ps_cleared=${cleared}`);
 		await waitForBoard(page);
@@ -37,7 +39,15 @@ test('横向きの剣＝女王は勇者より 3 ドット（3/32 セル）上・
 		const hero = await swordTop(0, dir), queen = await swordTop(1, dir);
 		expect(Math.abs((hero - queen) - 3 / 32) < 0.02, `${dir}：勇者 ${hero.toFixed(3)}・女王 ${queen.toFixed(3)}`).toBe(true);
 	}
-	expect(Math.abs((await swordTop(0, 'down')) - (await swordTop(1, 'down'))) < 0.02, '下向きまで動いた').toBe(true);
+	const heroDown = await swordTop(0, 'down');
+	expect(Math.abs(heroDown - 0.72) < 0.02, `勇者の下向き ${heroDown.toFixed(3)}`).toBe(true);
+	expect(await page.locator('.sword-held-fist').count(), '勇者の下向きに拳が重なっていない').toBe(1);
+	const queenDown = await swordTop(1, 'down');
+	expect(Math.abs(queenDown - 0.64) < 0.02, `女王の下向き ${queenDown.toFixed(3)}`).toBe(true);
+	expect(await page.locator('.sword-held-fist').count(), '女王に拳を重ねた').toBe(0);
+	// 横向きには拳を重ねない
+	await swordTop(0, 'right');
+	expect(await page.locator('.sword-held-fist').count(), '横向きに拳を重ねた').toBe(0);
 });
 
 const heroSpr = (page) => page.evaluate(() => {
