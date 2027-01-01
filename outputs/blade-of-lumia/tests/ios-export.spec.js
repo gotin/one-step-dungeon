@@ -36,7 +36,7 @@ test.beforeAll(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
 	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
 	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
-	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json') };
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json') };
 	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
 	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
 	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
@@ -141,6 +141,18 @@ test('⑤ 戦いの数値が Web 版と同じ', () => {
 		expect(out.sprites.sprites[s.sprite], s.sprite).toBeTruthy();
 		expect(out.sprites.palettes[s.pal], s.pal).toBeTruthy();
 	}
+	// 落とし物（段10）：数値は constants.js と同じ。combat.js / game.js がその定数を使っていることも見る（直に数を書くと食い違う）
+	expect(c.drops).toEqual({
+		enemyRate: C.ENEMY_DROP_RATE, enemyWeights: C.ENEMY_DROP_WEIGHTS, bushRates: C.BUSH_DROP_RATES,
+		lifeMs: C.FLOOR_DROP_LIFE_MS, offsets: C.DROP_OFFSETS,
+	});
+	const combatSrc = readFileSync(join(GAME_DIR, 'game/combat.js'), 'utf8');
+	for (const use of ['Math.random() < ENEMY_DROP_RATE', 'ENEMY_DROP_WEIGHTS.heart', 'ENEMY_DROP_WEIGHTS.rupee', 'rand < BUSH_DROP_RATES.heart)', 'rand < BUSH_DROP_RATES.heart + BUSH_DROP_RATES.rupee)']) {
+		expect(combatSrc, use).toContain(use);
+	}
+	expect(out.rules.rupeeItems).toEqual({ r: 1, R: 5 });
+	for (const p of ['rupee', 'rupeeBlue', 'bush']) expect(out.sprites.palettes[p], p).toBeTruthy();
+	for (const s of ['rupee', 'bush']) expect(out.sprites.sprites[s], s).toBeTruthy();
 	const initial = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8').match(/hp: (\d+), maxHp: (\d+), maxHearts: \d+,/);
 	expect(c.heroMaxHp).toBe(Number(initial[2]));
 });

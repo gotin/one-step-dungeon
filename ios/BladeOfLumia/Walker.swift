@@ -50,6 +50,8 @@ struct WalkRules: Decodable {
 	var bush: String = "u"
 	/// 床に落ちている剣（段9）
 	var swordItem: String = "1"
+	/// 床のルピー → 額面（段10）
+	var rupeeItems: [String: Int] = [:]
 
 	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
 	/// 着地で立てないタイル（Web 版 game/game.js arrivalTileBlocked の「状態の無い」部分）

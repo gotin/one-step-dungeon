@@ -53,6 +53,13 @@ final class GameScene: SKScene {
 	private var messageBar: MessageBar?
 	private let pickHaptic = UINotificationFeedbackGenerator()
 
+	// MARK: 段10 落とし物
+	private var drops = FloorDrops()
+	private var dropNodes: [Int: DropNode] = [:]
+	private var rupees = 0
+	private var walletNode: WalletNode?
+	private let dropHaptic = UIImpactFeedbackGenerator(style: .light)
+
 	// MARK: 段7 敵と体力
 	private var combat: CombatRules?
 	private var field: EnemyField?
@@ -103,12 +110,16 @@ final class GameScene: SKScene {
 	///   -autoWalk 向き          … その向きを押しっぱなしにする（up/down/left/right）
 	///   -autoSwing 秒           … その間隔で剣を振り続ける（例 0.6）
 	///   -autoRetry 秒           … 倒れてからその秒数で「もう一度」を押す
+	///   -dropAlways YES         … 敵と茂みから必ず落ちる（ルピーとハートを交互に。heart / rupee と書けばその1種類だけ）
+	///   -hp 体力                … その体力で始める（ハート半分＝1）
 	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
 	private var lastAutoSwing: TimeInterval = 0
 	private var autoRetry: TimeInterval = 0
+	private var dropAlways: String?
+	private var lastForced: DropKind = .heart
 
 	private func applyDebugLaunchArguments() {
 		let d = UserDefaults.standard
@@ -122,6 +133,9 @@ final class GameScene: SKScene {
 		autoWalk = d.string(forKey: "autoWalk").flatMap(Dir.init(rawValue:))
 		autoSwing = d.double(forKey: "autoSwing")
 		autoRetry = d.double(forKey: "autoRetry")
+		dropAlways = d.string(forKey: "dropAlways")
+		let hp = d.integer(forKey: "hp")
+		if let combat, hp > 0, hp < combat.heroMaxHp { _ = health?.takeDamage(combat.heroMaxHp - hp, now: 0, invincibleMs: 0) }
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
 	}
 	#endif
@@ -210,6 +224,12 @@ final class GameScene: SKScene {
 		addChild(hearts)
 		heartsNode = hearts
 		updateHearts()
+		let wallet = WalletNode(atlas: atlas)
+		wallet.position = CGPoint(x: leftW / 2, y: size.height - 66)
+		wallet.zPosition = 200
+		addChild(wallet)
+		wallet.show(rupees)
+		walletNode = wallet
 
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
 		if gameOverNode != nil { showGameOver() }
@@ -246,6 +266,8 @@ final class GameScene: SKScene {
 			b.addChild(n)
 			enemyNodes[e.id] = n
 		}
+		dropNodes = [:]
+		for d in drops.items { showDrop(d, on: b, atlas: atlas) }
 		return b
 	}
 
@@ -311,25 +333,92 @@ final class GameScene: SKScene {
 		walker = w
 		placeHero(animated: moved)
 		if moved {
-			pickUpFloorItem()
+			if !pickUpFloorItem() { pickUpDrop() }
 			checkStageTransition()
 		}
 	}
 
 	// MARK: - 床の物を拾う
 
-	private func pickUpFloorItem() {
-		guard let walker, let rules, let combat,
-			  let item = FloorItems.sword(under: walker, rules: rules, picked: pickedItems[stageId] ?? []),
-			  combat.swords.indices.contains(item.tier) else { return }
+	/// 拾ったら true（Web 版と同じく、床の物を拾った1歩では落とし物は拾わない）
+	private func pickUpFloorItem() -> Bool {
+		guard let walker, let rules, let combat else { return false }
+		let picked = pickedItems[stageId] ?? []
+		if let item = FloorItems.rupee(under: walker, rules: rules, picked: picked) {
+			pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
+			board?.removeObj(r: item.r, c: item.c)
+			gainRupees(item.value, palette: item.value >= 5 ? "rupeeBlue" : "rupee")
+			return true
+		}
+		guard let item = FloorItems.sword(under: walker, rules: rules, picked: picked),
+			  combat.swords.indices.contains(item.tier) else { return false }
 		pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
 		board?.removeObj(r: item.r, c: item.c)
 		let s = combat.swords[item.tier]
 		let equipped = heldSword.equip(item.tier)
 		pickHaptic.notificationOccurred(.success)
 		messageBar?.show(equipped ? "\(s.name)を手に入れた！（ATK+\(s.bonus)）" : "\(s.name)を拾った（今の剣の方が強い）",
-						 icon: (s.sprite, s.pal))
+						 icons: [(s.sprite, s.pal)])
 		updateSwordButton()
+		return true
+	}
+
+	// MARK: - 落とし物
+
+	private func rollDrop(_ roll: (() -> Double) -> DropKind?) -> DropKind? {
+		#if DEBUG
+		if let dropAlways {
+			if let only = DropKind(rawValue: dropAlways) { return only }
+			lastForced = lastForced == .heart ? .rupee : .heart
+			return lastForced
+		}
+		#endif
+		return roll { Double.random(in: 0..<1) }
+	}
+
+	private func showDrop(_ d: FloorDrops.Drop, on board: BoardNode, atlas: SpriteAtlas) {
+		let n = DropNode(d, atlas: atlas, board: board)
+		board.addChild(n)
+		dropNodes[d.id] = n
+	}
+
+	/// 今いるセルの落とし物を拾う（Web 版 applyFloorDropEffect）
+	private func pickUpDrop() {
+		guard let walker, let d = drops.pick(under: walker) else { return }
+		dropNodes.removeValue(forKey: d.id)?.removeFromParent()
+		switch d.kind {
+		case .rupee:
+			gainRupees(1)
+		case .heart:
+			dropHaptic.impactOccurred()
+			// 満タンなら消えるだけで、知らせは出さない（Web 版と同じ）
+			if health?.heal(1) == true {
+				messageBar?.show("HP+1", icons: [("heart", "heart")])
+				updateHearts()
+			}
+		}
+	}
+
+	private func gainRupees(_ n: Int, palette: String = "rupee", fromBush: Bool = false) {
+		rupees += n
+		walletNode?.show(rupees)
+		dropHaptic.impactOccurred()
+		messageBar?.show("ルピー ×\(n)", icons: fromBush ? [("bush", "bush")] : [("rupee", palette)])
+	}
+
+	/// 茂みから出た物はその場で手に入る（Web 版 cutBush）
+	private func rewardFromBush(r: Int, c: Int, board: BoardNode, atlas: SpriteAtlas) {
+		guard let combat, let kind = rollDrop(combat.drops.fromBush) else { return }
+		board.popDrop(kind, r: r, c: c, atlas: atlas)
+		switch kind {
+		case .rupee:
+			gainRupees(1, fromBush: true)
+		case .heart:
+			_ = health?.heal(1)
+			updateHearts()
+			dropHaptic.impactOccurred()
+			messageBar?.show("HP+1", icons: [("bush", "bush"), ("heart", "heart")])
+		}
 	}
 
 	// MARK: - 画面を移る
@@ -368,6 +457,7 @@ final class GameScene: SKScene {
 
 	/// 今の画面の敵を置く（入り直すたびに元の場所・元の体力から＝Web 版 enterStage）
 	private func enterField() {
+		drops.clear()
 		guard let walker, let combat else { return }
 		field = EnemyField(stage: walker.stage, rules: combat, defeated: defeats.defeated(in: stageId))
 	}
@@ -379,6 +469,7 @@ final class GameScene: SKScene {
 		let tick = Double(combat.tickMs) / 1000
 		lastTickAt = now - lastTickAt < tick * 2 ? lastTickAt + tick : now
 		gameMs += combat.tickMs
+		for d in drops.expire(now: gameMs) { dropNodes.removeValue(forKey: d.id)?.removeFromParent() }
 		for event in field?.tick(now: gameMs, hero: walker) ?? [] {
 			switch event {
 			case let .moved(id):
@@ -442,8 +533,13 @@ final class GameScene: SKScene {
 	private func strikeEnemy(_ w: Walker, board: BoardNode) -> Bool {
 		guard let combat, let at = field?.enemies,
 			  let hit = field?.strike(by: w, atk: combat.swords[heldSword.tier].atk, reach: combat.swordReach, now: gameMs) else { return false }
-		if let e = at.first(where: { $0.id == hit.id }) { board.popDamage(hit.damage, at: e.pos) }
+		let target = at.first { $0.id == hit.id }
+		if let target { board.popDamage(hit.damage, at: target.pos) }
 		if hit.killed {
+			if let target, let atlas, let kind = rollDrop(combat.drops.fromEnemy) {
+				let d = drops.spawn(kind, r: Sword.tileIndex(target.pos.y2), c: Sword.tileIndex(target.pos.x2), now: gameMs, rules: combat.drops)
+				showDrop(d, on: board, atlas: atlas)
+			}
 			defeats.record(hit.id, in: stageId)
 			enemyNodes.removeValue(forKey: hit.id)?.removeFromParent()
 		}
@@ -472,6 +568,7 @@ final class GameScene: SKScene {
 			cutBushes[stageId, default: []].insert(key)
 			walker?.cleared.insert(key)
 			board.removeObj(r: f.r, c: f.c)
+			rewardFromBush(r: f.r, c: f.c, board: board, atlas: atlas)
 		}
 		// 水に立つ葦（.reedInWater）は Web 版だと一言出る＝吹き出しを作る段で足す
 	}

@@ -70,6 +70,61 @@ extension BoardNode {
 	}
 }
 
+/// 床の落とし物の絵（段10）。マップに置いた物と同じくセルいっぱいの箱に描く（余白は絵の側にある）
+final class DropNode: SKSpriteNode {
+	init(_ d: FloorDrops.Drop, atlas: SpriteAtlas, board: BoardNode) {
+		super.init(texture: atlas.texture(d.kind.rawValue, palette: d.kind.rawValue), color: .clear,
+				   size: CGSize(width: board.cell, height: board.cell))
+		position = board.center(r: CGFloat(d.r), c: CGFloat(d.c))
+		zPosition = 80   // 敵（90）と勇者（100）の下
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+}
+
+extension BoardNode {
+	/// 茂みから出た物が浮かんで消える（Web 版 player.js spawnDropEffect と drop-popup＝0.6 秒）
+	func popDrop(_ kind: DropKind, r: Int, c: Int, atlas: SpriteAtlas) {
+		guard let tex = atlas.texture(kind.rawValue, palette: kind.rawValue) else { return }
+		let n = SKSpriteNode(texture: tex, size: CGSize(width: cell, height: cell))
+		n.position = center(r: CGFloat(r), c: CGFloat(c))
+		n.zPosition = 120
+		addChild(n)
+		n.run(.sequence([
+			.group([.moveBy(x: 0, y: cell * 0.38, duration: 0.36), .scale(to: 1.2, duration: 0.36)]),
+			.group([.moveBy(x: 0, y: cell * 0.25, duration: 0.24), .scale(to: 0.8, duration: 0.24), .fadeOut(withDuration: 0.24)]),
+			.removeFromParent(),
+		]))
+	}
+}
+
+/// 財布（ルピーの絵と数・Web 版 #hud-wallet）。原点は中心
+final class WalletNode: SKNode {
+	private let icon: SKSpriteNode
+	private let label = SKLabelNode(fontNamed: "Menlo-Bold")
+
+	init(atlas: SpriteAtlas) {
+		icon = SKSpriteNode(texture: atlas.texture("rupee", palette: "rupee"), size: CGSize(width: 40, height: 40))
+		super.init()
+		label.fontSize = 18
+		label.fontColor = .white
+		label.verticalAlignmentMode = .center
+		label.horizontalAlignmentMode = .left
+		addChild(icon)
+		addChild(label)
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	func show(_ rupees: Int) {
+		label.text = "\(rupees)"
+		// 絵は箱の中で半分ほどの幅＝見えている幅（20）で真ん中に寄せる
+		let w = 20 + 6 + label.frame.width
+		icon.position.x = -w / 2 + 10
+		label.position.x = -w / 2 + 26
+	}
+}
+
 /// 体力のハート（横一列・原点は列の中心）
 final class HeartsNode: SKNode {
 	private unowned let atlas: SpriteAtlas
