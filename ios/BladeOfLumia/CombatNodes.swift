@@ -1,0 +1,137 @@
+// 段7：戦いの見た目（敵の絵・体当たりの予告・ダメージの数字・ハート・倒れた画面）。
+// 決まりは Enemy.swift が持つ＝ここは描くだけ。見た目の数値は Web 版の CSS（board.css・effects.css・overlays.css）に合わせた。
+
+import SpriteKit
+
+/// 敵1体の絵。足元を原点にする（予告の伸び縮みが足元を軸にするため＝Web 版 transform-origin 50% 100%）
+final class EnemyNode: SKSpriteNode {
+	private let meta: CombatRules.Enemy
+	private unowned let atlas: SpriteAtlas
+	private let cell: CGFloat
+
+	init(meta: CombatRules.Enemy, atlas: SpriteAtlas, cell: CGFloat) {
+		self.meta = meta
+		self.atlas = atlas
+		self.cell = cell
+		super.init(texture: nil, color: .red, size: CGSize(width: cell, height: cell))
+		anchorPoint = CGPoint(x: 0.5, y: 0)
+		zPosition = 90
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	func setAnimFrame(_ f: Int) {
+		texture = atlas.texture(meta.sprite, palette: meta.pal, frame: f)
+	}
+
+	func place(_ p: HalfPos, on board: BoardNode, animated: Bool) {
+		let to = board.point(r: CGFloat(p.y2) / 2 + 1, c: CGFloat(p.x2) / 2 + 0.5)
+		removeAction(forKey: "walk")
+		if animated { run(.move(to: to, duration: 0.08), withKey: "walk") } else { position = to }
+	}
+
+	/// 体当たりの予告＝伸び縮み2往復（enemy-slam）と、赤い点滅（enemy-unblockable-flash 160ms）
+	func startWindup(seconds: TimeInterval) {
+		let quarter = seconds / 4
+		let squash = SKAction.scaleX(to: 1.22, y: 0.86, duration: quarter)
+		let back = SKAction.scaleX(to: 1, y: 1, duration: quarter)
+		squash.timingMode = .easeInEaseOut
+		back.timingMode = .easeInEaseOut
+		run(.repeat(.sequence([squash, back]), count: 2), withKey: "windup")
+		run(.repeatForever(.sequence([
+			.run { [weak self] in self?.colorBlendFactor = 0.65 }, .wait(forDuration: 0.08),
+			.run { [weak self] in self?.colorBlendFactor = 0.2 }, .wait(forDuration: 0.08),
+		])), withKey: "flash")
+	}
+
+	func endWindup() {
+		removeAction(forKey: "windup")
+		removeAction(forKey: "flash")
+		xScale = 1
+		yScale = 1
+		colorBlendFactor = 0
+	}
+}
+
+extension BoardNode {
+	/// 敵に入ったダメージの数字（Web 版 .enemy-dmg＝黄色・0.7 秒で上へ消える）
+	func popDamage(_ damage: Int, at p: HalfPos) {
+		let l = SKLabelNode(text: "-\(damage)")
+		l.fontName = "Menlo-Bold"
+		l.fontSize = max(14, cell * 0.36)
+		l.fontColor = SKColor(red: 1, green: 0.93, blue: 0.27, alpha: 1)
+		l.position = point(r: CGFloat(p.y2) / 2, c: CGFloat(p.x2) / 2 + 0.5)
+		l.zPosition = 130
+		addChild(l)
+		l.run(.sequence([
+			.group([.moveBy(x: 0, y: cell * 0.6, duration: 0.7), .fadeOut(withDuration: 0.7)]),
+			.removeFromParent(),
+		]))
+	}
+}
+
+/// 体力のハート（横一列・原点は列の中心）
+final class HeartsNode: SKNode {
+	private unowned let atlas: SpriteAtlas
+	private var icons: [SKSpriteNode] = []
+
+	init(atlas: SpriteAtlas) {
+		self.atlas = atlas
+		super.init()
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	func show(_ hearts: [HeroHealth.Heart]) {
+		if icons.count != hearts.count {
+			removeAllChildren()
+			// 絵は 32 ドットの箱の中で半分ほどの大きさ＝箱どうしは重ねて並べる
+			let box: CGFloat = 48, step: CGFloat = 30
+			icons = hearts.indices.map { i in
+				let n = SKSpriteNode(color: .clear, size: CGSize(width: box, height: box))
+				n.position.x = (CGFloat(i) - CGFloat(hearts.count - 1) / 2) * step
+				addChild(n)
+				return n
+			}
+		}
+		for (n, h) in zip(icons, hearts) { n.texture = atlas.texture(h.rawValue, palette: h.rawValue) }
+	}
+}
+
+/// 倒れた画面（Web 版 #gameover-overlay＝暗い幕・GAME OVER・もう一度）
+final class GameOverNode: SKNode {
+	private let button: SKShapeNode
+
+	init(size: CGSize) {
+		button = SKShapeNode(rectOf: CGSize(width: 168, height: 52), cornerRadius: 10)
+		super.init()
+		zPosition = 1000
+		let veil = SKSpriteNode(color: SKColor(white: 0, alpha: 0.85), size: size)
+		veil.position = CGPoint(x: size.width / 2, y: size.height / 2)
+		addChild(veil)
+		let title = SKLabelNode(text: "GAME OVER")
+		title.fontName = "Menlo-Bold"
+		title.fontSize = 40
+		title.fontColor = SKColor(red: 1, green: 0.24, blue: 0.19, alpha: 1)
+		title.position = CGPoint(x: size.width / 2, y: size.height / 2 + 28)
+		title.zPosition = 1
+		addChild(title)
+		button.fillColor = SKColor(red: 0.10, green: 0.13, blue: 0.16, alpha: 1)
+		button.strokeColor = SKColor(red: 0.23, green: 0.29, blue: 0.35, alpha: 1)
+		button.lineWidth = 2
+		button.position = CGPoint(x: size.width / 2, y: size.height / 2 - 40)
+		button.zPosition = 1
+		let label = SKLabelNode(text: "もう一度")
+		label.fontName = "HiraginoSans-W6"
+		label.fontSize = 18
+		label.fontColor = .white
+		label.verticalAlignmentMode = .center
+		label.zPosition = 1
+		button.addChild(label)
+		addChild(button)
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	func retryHit(_ p: CGPoint) -> Bool { button.frame.insetBy(dx: -12, dy: -12).contains(p) }
+}

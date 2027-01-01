@@ -12,6 +12,7 @@
 //       （2027-01-01 時点のマップは lift しても変わらない＝地面は移し済み。lift の有無はこの
 //        テストでは見分けられない＝tiles 層に地面を書いたデータが入ったときの保険として残す）
 //   歯の確認（2027-01-01）：格子の番号を1つずらす → ① 赤／敵・プレイヤーを盤面に混ぜる → ② 赤
+//   ⑤: 戦いの数値（combat.json）が ENEMY_META・constants.js・game.js の初期体力と同じ・その絵も入っている（段7）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -23,6 +24,9 @@ import { fileURLToPath } from 'url';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { describeCell } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
+import { ENEMY_META } from '../shared/enemies.js';
+import { SWORD_TIERS } from '../shared/items.js';
+import * as C from '../game/constants.js';
 
 const GAME_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -32,7 +36,7 @@ test.beforeAll(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
 	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
 	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
-	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json') };
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json') };
 	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
 	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
 	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
@@ -115,4 +119,22 @@ test('④ 盤面が指す絵とパレットがすべて書き出されている'
 	}
 	expect([...missing]).toEqual([]);
 	expect(Object.keys(out.cells.stages).length).toBeGreaterThan(400);
+});
+
+test('⑤ 戦いの数値が Web 版と同じ', () => {
+	const c = out.combat;
+	expect(Object.keys(c.enemies)).toEqual(['E']);
+	for (const [tile, e] of Object.entries(c.enemies)) {
+		const m = ENEMY_META[tile];
+		for (const k of ['name', 'hp', 'atk', 'def', 'speed', 'sprite', 'pal']) expect(e[k], `${tile}.${k}`).toBe(m[k]);
+		expect(e.roam).toEqual(m.roam);
+		expect(e.slam).toEqual({ range: C.SLAM_RANGE, windupMs: C.SLAM_WINDUP_MS, cooldownMs: C.SLAM_COOLDOWN_MS, freezeMs: C.MELEE_FREEZE_MS });
+		expect(out.sprites.sprites[e.sprite], e.sprite).toBeTruthy();
+		expect(out.sprites.palettes[e.pal], e.pal).toBeTruthy();
+	}
+	for (const h of ['heart', 'heartHalf', 'heartEmpty']) expect(out.sprites.sprites[h], h).toBeTruthy();
+	expect(c).toMatchObject({ tickMs: C.TICK_MS, invincibleMs: C.INVINCIBLE_MS, hpPerHeart: C.HP_PER_HEART, swordReach: C.SWORD_REACH, respawnMoves: C.RESPAWN_MOVES });
+	expect(c.swordAtk).toEqual(SWORD_TIERS.map((t) => t.atk));
+	const initial = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8').match(/hp: (\d+), maxHp: (\d+), maxHearts: \d+,/);
+	expect(c.heroMaxHp).toBe(Number(initial[2]));
 });
