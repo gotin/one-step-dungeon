@@ -3,6 +3,7 @@
 //   ・キャラは 1×1 セル。居られる位置はセルの中央か半セルの位置だけ（1歩＝半マス＝MOVE_STEP 0.5）
 //   ・キャラが重なるセル（x が半端なら左右2列・y が半端なら上下2行）がすべて歩けるなら進める
 //   ・歩けないセル＝FOOT_SOLID_TILES・水（tiles でも bgTiles でも）・始めは閉じている開閉タイル・鍵扉
+//   ・盤の外のセルは「画面の端」＝歩ける（Web 版 isPassable と同じ）。出た後の行き先は StageTravel が決める
 // 状態（開いた門・切った茂み・押した石）と、はしご・羽衣は後の段で足す。
 
 import Foundation
@@ -32,8 +33,12 @@ struct WalkRules: Decodable {
 	let closedAtStart: [String]
 	let door: String
 	let water: String
+	/// 画面を移ったときの着地だけで壁になるタイル（スイッチ類＝部屋の中では踏める）
+	let arrivalWall: [String]
 
 	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
+	/// 着地で立てないタイル（Web 版 game/game.js arrivalTileBlocked の「状態の無い」部分）
+	var arrivalBlocked: Set<String> { blocked.union(arrivalWall) }
 }
 
 enum Dir: String, CaseIterable {
@@ -65,9 +70,18 @@ struct Walker {
 		y2 = row * 2
 	}
 
-	/// セル (r, c) に立てるか（盤の外は「画面の端」＝段5で隣の画面へ移る。段4では立てない）
+	/// 半マス単位の位置で置く（画面を移ったとき＝着地の列/行が半マスのこともある）
+	init(stage: MapFile.Stage, rules: WalkRules, x2: Int, y2: Int, dir: Dir) {
+		self.stage = stage
+		self.blocked = rules.blocked
+		self.x2 = x2
+		self.y2 = y2
+		self.dir = dir
+	}
+
+	/// セル (r, c) に立てるか（盤の外は「画面の端」＝立てる。出たら StageTravel が隣の画面へ移す）
 	func cellWalkable(_ r: Int, _ c: Int) -> Bool {
-		guard r >= 0, r < stage.rows, c >= 0, c < stage.cols else { return false }
+		guard r >= 0, r < stage.rows, c >= 0, c < stage.cols else { return true }
 		let t = stage.tiles[r][c]
 		if blocked.contains(t) { return false }
 		if stage.bgTiles?["\(r),\(c)"] == "~" { return false }
@@ -93,6 +107,16 @@ struct Walker {
 		x2 = nx
 		y2 = ny
 		return true
+	}
+
+	/// 画面の外へ出たか（Web 版 checkStageTransition の判定＝y < 0・y >= rows・x < 0・x >= cols）。
+	/// 上と左は半マス出た時点、下と右は1マス出た時点で出たことになる（Web 版と同じ非対称）
+	var exit: Dir? {
+		if y2 < 0 { return .up }
+		if y2 >= stage.rows * 2 { return .down }
+		if x2 < 0 { return .left }
+		if x2 >= stage.cols * 2 { return .right }
+		return nil
 	}
 
 	/// セル単位の位置（描画用。半セルは .5）

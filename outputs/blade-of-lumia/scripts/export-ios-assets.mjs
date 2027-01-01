@@ -146,6 +146,9 @@ const rules = {
 	closedAtStart: [...STATEFUL_TILES].filter((t) => statefulTileClosed(t, '0,0', {})).sort(),
 	door: TILE.DOOR,
 	water: TILE.WATER,
+	// 画面を移ったときの着地だけで壁になるタイル（game/game.js ARRIVAL_WALL_TILES のうち
+	// FOOT_SOLID_TILES に無い物＝スイッチ類。部屋の中では踏めるが、境界に着地させない）
+	arrivalWall: [TILE.SWITCH, TILE.SWITCH_RED, TILE.SWITCH_BLUE].sort(),
 };
 console.log(write('rules.json', rules));
 console.log(write('sprites.json', { version: 1, palettes, sprites }));

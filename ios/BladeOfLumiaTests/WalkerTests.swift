@@ -9,7 +9,7 @@ import XCTest
 @testable import BladeOfLumia
 
 final class WalkerTests: XCTestCase {
-	private let rules = WalkRules(footSolid: ["M", "t", "a", "i"], closedAtStart: ["u"], door: "D", water: "~")
+	private let rules = WalkRules(footSolid: ["M", "t", "a", "i"], closedAtStart: ["u"], door: "D", water: "~", arrivalWall: ["Y"])
 
 	private func stage(_ rows: [String], bg: [String: String]? = nil) -> MapFile.Stage {
 		MapFile.Stage(rows: rows.count, cols: rows[0].count, tiles: rows.map { $0.map(String.init) }, bgTiles: bg)
@@ -22,9 +22,13 @@ final class WalkerTests: XCTestCase {
 		XCTAssertEqual(w.dir, .right)
 		XCTAssertTrue(w.step(.right))
 		XCTAssertEqual(w.col, 2.0)
-		// 盤の外へは出ない（段5で隣の画面へ移す）
-		XCTAssertFalse(w.step(.right))
-		XCTAssertEqual(w.col, 2.0)
+		// 盤の外（画面の端）へは出られる＝行き先は StageTravel が決める（段5）
+		XCTAssertNil(w.exit)
+		XCTAssertTrue(w.step(.right))
+		XCTAssertEqual(w.col, 2.5)
+		XCTAssertNil(w.exit)          // 右は1マス出たときに出口（Web 版 x >= cols）
+		XCTAssertTrue(w.step(.right))
+		XCTAssertEqual(w.exit, .right)
 	}
 
 	func test_木の手前で止まり半マスずれた位置は2セルとも見る() {
