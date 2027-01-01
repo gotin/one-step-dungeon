@@ -201,6 +201,37 @@ final class EnemyTests: XCTestCase {
 		XCTAssertFalse(h.takeDamage(1, now: 99000, invincibleMs: 1500))
 	}
 
+	// 段11：追跡者（C）
+	func test_追跡者は離れていても最初から追い_巡回兵より速い() {
+		let wide = String(repeating: ".", count: 22)
+		let s = stage(["C" + wide, "." + wide, "." + wide, "E" + wide])
+		var f = field(s)
+		let h = hero(s, 0, 22)
+		for _ in 0..<8 { _ = tick(&f, h) }
+		let c = f.enemies[0], e = f.enemies[1]
+		XCTAssertTrue(c.noticed, "22 マス先でも気づいている")
+		XCTAssertFalse(e.noticed, "同じ距離の巡回兵は気づかない")
+		XCTAssertEqual(c.pos, HalfPos(x2: Int(8 * rules.enemies["C"]!.speed), y2: 0), "まっすぐ寄ってくる")
+		XCTAssertGreaterThan(rules.enemies["C"]!.speed, rules.enemies["E"]!.speed)
+	}
+
+	func test_追跡者は木の剣3振りで倒れ_体当たりはハート1個ぶん痛い() {
+		let s = stage(["C."])
+		var f = field(s)
+		let h = hero(s, 0, 1, .left)
+		let kills = (0..<3).map { _ in f.strike(by: h, atk: rules.swords[0].atk, reach: rules.swordReach, now: now)?.killed }
+		XCTAssertEqual(kills, [false, false, true])
+		f = field(s)
+		var hits: [EnemyField.Event] = []
+		for _ in 0..<6 { hits += tick(&f, h).filter { if case .hitHero = $0 { true } else { false } } }
+		XCTAssertEqual(hits, [.hitHero(atk: rules.hpPerHeart)])
+	}
+
+	func test_実データ_7_13は巡回兵2体と追跡者1体() throws {
+		let s = try XCTUnwrap(map.layers["field"]?.stages["7,13"])
+		XCTAssertEqual(field(s).enemies.map(\.id), ["3,5", "4,7", "5,4"])
+	}
+
 	func test_実データ_8_15の敵は1体で_行6の列3にいる() throws {
 		let s = try XCTUnwrap(map.layers["field"]?.stages["8,15"])
 		XCTAssertEqual(field(s).enemies.map(\.id), ["6,3"])

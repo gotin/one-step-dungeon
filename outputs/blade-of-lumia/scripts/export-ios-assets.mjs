@@ -45,7 +45,7 @@ const OUT_DIR = resolve(process.argv[2] ?? join(REPO_DIR, 'ios/BladeOfLumia/Gene
 const SKIP_LAYERS = new Set(['test_mechanics']);
 
 // iPhone 版へ動きを移し終えた敵。ここに無い敵は iPhone 版では出ない（絵だけ置くと動かない的になる）
-const IOS_ENEMIES = [TILE.PATROL];
+const IOS_ENEMIES = [TILE.PATROL, TILE.CHASER];
 
 const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
 for (const k of SKIP_LAYERS) delete map.layers[k];
