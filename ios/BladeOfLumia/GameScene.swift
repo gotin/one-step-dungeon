@@ -1,6 +1,7 @@
 // 段3〜7：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切り、敵と戦う。
 // 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン。
 // 剣は始めは持っていない＝開始の画面に落ちている木の剣を拾うと振れる（段9・FloorItems.swift）。
+// 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
 // 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
 
 import SpriteKit
@@ -53,6 +54,16 @@ final class GameScene: SKScene {
 	private var messageBar: MessageBar?
 	private let pickHaptic = UINotificationFeedbackGenerator()
 
+	// MARK: 段13 会話
+	private var talkFile: TalkFile?
+	private var story = Story()
+	/// 開いている会話（あいだは世界が止まる）
+	private var conversation: Conversation?
+	private var dialogNode: DialogNode?
+	private var unreadNodes: [SKNode] = []
+	private var swordLabel: SKLabelNode?
+	private let talkHaptic = UISelectionFeedbackGenerator()
+
 	// MARK: 段10 落とし物
 	private var drops = FloorDrops()
 	private var dropNodes: [Int: DropNode] = [:]
@@ -92,6 +103,7 @@ final class GameScene: SKScene {
 			map = try Self.decode(MapFile.self, "map")
 			rules = try Self.decode(WalkRules.self, "rules")
 			combat = try Self.decode(CombatRules.self, "combat")
+			talkFile = try Self.decode(TalkFile.self, "talks")
 		} catch {
 			showError(error.localizedDescription)
 			return
@@ -107,15 +119,18 @@ final class GameScene: SKScene {
 		#if DEBUG
 		applyDebugLaunchArguments()
 		#endif
+		walker?.cleared = openCells
 		enterField()
 		layout()
+		openIntro()
 	}
 
 	#if DEBUG
 	/// 自分の確かめ用（シミュレータは外からタッチを押せない）。DEBUG ビルドだけ効く起動引数：
 	///   -start 層/列,行/行/列   … 始める画面と位置（例 field/7,14/2/9）
 	///   -autoWalk 向き          … その向きを押しっぱなしにする（up/down/left/right）
-	///   -autoSwing 秒           … その間隔で剣を振り続ける（例 0.6）
+	///                             （書くと、遊び始めの老賢者の話は出ない）
+	///   -autoSwing 秒           … その間隔で剣のボタンを押し続ける（例 0.6。前に人・看板があれば話し、会話は次へ送る）
 	///   -autoRetry 秒           … 倒れてからその秒数で「もう一度」を押す
 	///   -dropAlways YES         … 敵と茂みから必ず落ちる（ルピーとハートを交互に。heart / rupee と書けばその1種類だけ）
 	///   -hp 体力                … その体力で始める（ハート半分＝1）
@@ -212,6 +227,7 @@ final class GameScene: SKScene {
 		label.fontColor = SKColor(white: 1, alpha: 0.8)
 		label.verticalAlignmentMode = .center
 		sb.addChild(label)
+		swordLabel = label
 		addChild(sb)
 		swordButton = sb
 		swordTouches.removeAll()
@@ -238,6 +254,7 @@ final class GameScene: SKScene {
 		wallet.show(rupees)
 		walletNode = wallet
 
+		if conversation != nil { showDialog() }
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
 		if gameOverNode != nil { showGameOver() }
 	}
@@ -250,7 +267,7 @@ final class GameScene: SKScene {
 		// セルの大きさは整数の点にそろえる（端数で拡大するとセルの境目に下地がにじむ）
 		let cell = floor(min(size.height / CGFloat(stage.rows), size.width / CGFloat(stage.cols)))
 		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, 
-						  cleared: (cutBushes[stageId] ?? []).union(pickedItems[stageId] ?? []))
+						  cleared: openCells.union(pickedItems[stageId] ?? []))
 		let boardW = cell * CGFloat(stage.cols)
 		b.position = CGPoint(x: floor((size.width - boardW) / 2), y: floor((size.height - cell * CGFloat(stage.rows)) / 2))
 		addChild(b)
@@ -277,6 +294,7 @@ final class GameScene: SKScene {
 		for d in drops.items { showDrop(d, on: b, atlas: atlas) }
 		// 飛んでいる槍は次の刻みに updateShot が作り直す
 		shotNodes = [:]
+		updateUnreadMarks()
 		return b
 	}
 
@@ -315,17 +333,21 @@ final class GameScene: SKScene {
 		}
 		updateBlink()
 		guard gameOverNode == nil else { return }
+		#if DEBUG
+		if autoSwing > 0, currentTime - lastAutoSwing >= autoSwing {
+			lastAutoSwing = currentTime
+			if conversation != nil { advanceDialog() } else { pressAction() }
+		}
+		#endif
+		guard conversation == nil else { return }
 		tickWorld()
 		guard gameOverNode == nil else { return }
 		#if DEBUG
 		let held = control?.current ?? autoWalk
-		if autoSwing > 0, currentTime - lastAutoSwing >= autoSwing {
-			lastAutoSwing = currentTime
-			swing()
-		}
 		#else
 		let held = control?.current
 		#endif
+		updateSwordButton()
 		// 構えが終わったら剣をしまい、ふつうの絵へ戻す
 		if swordSprite != nil, !swordClock.posing(at: currentTime) {
 			swordSprite?.removeFromParent()
@@ -451,7 +473,7 @@ final class GameScene: SKScene {
 				if layer.stages[self.stageKey]?.regrowBushes == true { self.cutBushes[self.stageId] = nil }
 				self.stageKey = next
 				self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: w.dir)
-				self.walker?.cleared = self.cutBushes[self.stageId] ?? []
+				self.walker?.cleared = self.openCells
 				if let combat = self.combat {
 					self.defeats.moved(to: self.stageId, isField: self.layerName == "field", respawnMoves: combat.respawnMoves)
 				}
@@ -583,6 +605,79 @@ final class GameScene: SKScene {
 		return true
 	}
 
+	// MARK: - 話す・読む
+
+	private var talks: [String: Talk] { talkFile?.stages[stageId] ?? [:] }
+
+	/// 物が無くなって歩けるセル＝切った茂みと、今は居ない人（Web 版 passable.js の absentNpc）
+	private var openCells: Set<String> {
+		(cutBushes[stageId] ?? []).union(talks.filter { !story.isPresent($0.value) }.keys)
+	}
+
+	private var talkTarget: Talk? {
+		guard let walker else { return nil }
+		return TalkRules.target(of: walker, talks: talks, story: story, swordHeld: heldSword.isHeld, enemies: field?.positions ?? [])
+	}
+
+	/// 右のボタン＝目の前に人・看板があれば話す・読む、無ければ剣を振る（Web 版 swordAttack の順）
+	private func pressAction() {
+		guard !isTransitioning, gameOverNode == nil, conversation == nil else { return }
+		guard let t = talkTarget else { return swing() }
+		// 店の品と買い物はまだ移していない
+		if t.kind == .shop { messageBar?.show("\(t.name)の店は まだ準備中"); return }
+		open(Conversation(t, story: story))
+	}
+
+	/// 遊び始めに老賢者が向こうから話しかけてくる（Web 版 openIntroDialog＝introLines を持つ人）
+	private func openIntro() {
+		#if DEBUG
+		if UserDefaults.standard.string(forKey: "start") != nil { return }
+		#endif
+		guard let t = talks.values.first(where: { !$0.intro.isEmpty && story.isPresent($0) }) else { return }
+		open(Conversation(t, story: story, withIntro: true))
+	}
+
+	private func open(_ c: Conversation) {
+		conversation = c
+		placeHero(animated: false)
+		talkHaptic.selectionChanged()
+		showDialog()
+	}
+
+	private func showDialog() {
+		dialogNode?.removeFromParent()
+		dialogNode = nil
+		guard let conversation, let atlas, let board, let walker else { return }
+		let n = DialogNode(conversation, atlas: atlas, icons: talkFile?.icons ?? [:], size: size, atTop: walker.row >= Double(board.rows) / 2)
+		addChild(n)
+		dialogNode = n
+	}
+
+	private func advanceDialog() {
+		guard var c = conversation else { return }
+		talkHaptic.selectionChanged()
+		if c.advance() {
+			conversation = c
+			dialogNode?.show(c)
+			return
+		}
+		conversation = nil
+		dialogNode?.removeFromParent()
+		dialogNode = nil
+		story.knownMarks.formUnion(c.marks)
+		updateUnreadMarks()
+	}
+
+	private func updateUnreadMarks() {
+		unreadNodes.forEach { $0.removeFromParent() }
+		unreadNodes = []
+		guard let board, let atlas else { return }
+		for (key, t) in talks where story.hasUnread(t) {
+			let p = key.split(separator: ",").compactMap { Int($0) }
+			if p.count == 2, let n = board.addUnreadMark(t.kind, r: p[0], c: p[1], atlas: atlas) { unreadNodes.append(n) }
+		}
+	}
+
 	// MARK: - 剣
 
 	/// 剣を振る（Web 版 combat.js swordAttack の移した範囲＝構え・剣の絵・振動・敵に当てる・目の前の茂みを切る）
@@ -607,7 +702,7 @@ final class GameScene: SKScene {
 			board.removeObj(r: f.r, c: f.c)
 			rewardFromBush(r: f.r, c: f.c, board: board, atlas: atlas)
 		}
-		// 水に立つ葦（.reedInWater）は Web 版だと一言出る＝吹き出しを作る段で足す
+		// 水に立つ葦（.reedInWater）は Web 版だと一言出る（まだ移していない）
 	}
 
 	/// 構えた剣の位置（Web 版 combat.js SWORD_HELD_GEO）。勇者のセルの左上からのずれ ox・oy と大きさ w・h（セル単位）。
@@ -656,9 +751,17 @@ final class GameScene: SKScene {
 		return hypot(p.x - sb.position.x, p.y - sb.position.y) <= r * 1.35
 	}
 
-	/// 剣が無いあいだはボタンを薄くする（押せば「剣を持っていない！」と出る）
+	/// ボタンの字＝目の前に人がいれば「話す」・看板なら「読む」。
+	/// 話す相手も剣も無いあいだは薄くする（押せば「剣を持っていない！」と出る）
 	private func updateSwordButton() {
-		swordButton?.alpha = heldSword.isHeld ? 1 : 0.4
+		let t = talkTarget
+		let text = t == nil ? "剣" : t?.kind == .sign ? "読む" : "話す"
+		if let label = swordLabel, label.text != text {
+			label.text = text
+			label.fontSize = (swordButton?.path?.boundingBox.width ?? 80) * (text.count > 1 ? 0.23 : 0.3)
+		}
+		let alpha: CGFloat = t != nil || heldSword.isHeld ? 1 : 0.4
+		if swordButton?.alpha != alpha { swordButton?.alpha = alpha }
 	}
 
 	private func highlightSwordButton() {
@@ -674,6 +777,8 @@ final class GameScene: SKScene {
 				if over.retryHit(p) { retry(); return }
 				continue
 			}
+			// 会話中は画面のどこを押しても次へ（1度に複数の指が来ても1ページだけ）
+			if conversation != nil { advanceDialog(); return }
 			if let btn = styleButton, btn.frame.insetBy(dx: -20, dy: -16).contains(p) {
 				style = style.other
 				UserDefaults.standard.set(style.rawValue, forKey: "controlStyle")
@@ -683,7 +788,7 @@ final class GameScene: SKScene {
 			if swordButtonHit(p) {
 				swordTouches.insert(ObjectIdentifier(t))
 				highlightSwordButton()
-				swing()
+				pressAction()
 				continue
 			}
 			if let c = control, c.begin(t, at: p) { touchOwners[ObjectIdentifier(t)] = c }

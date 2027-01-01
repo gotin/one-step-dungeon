@@ -13,6 +13,7 @@
 //        テストでは見分けられない＝tiles 層に地面を書いたデータが入ったときの保険として残す）
 //   歯の確認（2027-01-01）：格子の番号を1つずらす → ① 赤／敵・プレイヤーを盤面に混ぜる → ② 赤
 //   ⑤: 戦いの数値（combat.json）が ENEMY_META・constants.js・game.js の初期体力と同じ・その絵も入っている（段7）
+//   ⑥: 会話（talks.json）が盤面の人・看板すべてにあり、台詞・版の並び・本文の絵が元のデータと同じ（段13）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -27,6 +28,8 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import { TILE } from '../shared/tiles.js';
 import { SWORD_TIERS, BASE_ATK } from '../shared/items.js';
+import { READABLE_SIGN_TILES } from '../shared/tiles.js';
+import { NPC_SPRITE_MAP } from '../shared/npcs.js';
 import * as C from '../game/constants.js';
 
 const GAME_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -37,7 +40,7 @@ test.beforeAll(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
 	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
 	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
-	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json') };
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json') };
 	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
 	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
 	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
@@ -164,4 +167,37 @@ test('⑤ 戦いの数値が Web 版と同じ', () => {
 	for (const s of ['rupee', 'bush']) expect(out.sprites.sprites[s], s).toBeTruthy();
 	const initial = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8').match(/hp: (\d+), maxHp: (\d+), maxHearts: \d+,/);
 	expect(c.heroMaxHp).toBe(Number(initial[2]));
+});
+
+test('⑥ 会話が盤面の人・看板すべてにあり、元のデータと同じ', () => {
+	let people = 0, signs = 0, shops = 0;
+	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
+		for (const [stageKey, st] of Object.entries(layer.stages)) {
+			const got = out.talks.stages[`${layerKey}/${stageKey}`] ?? {};
+			const want = [];
+			st.tiles.forEach((row, r) => row.forEach((t, c) => { if (READABLE_SIGN_TILES.has(t) || NPC_SPRITE_MAP[t]) want.push(`${r},${c}`); }));
+			expect(Object.keys(got), `${layerKey} ${stageKey}`).toEqual(want);
+			for (const [key, t] of Object.entries(got)) {
+				const at = `${layerKey} ${stageKey} (${key})`;
+				if (t.kind === 'shop') { expect(t.name, at).toBe(st.shopData[key].name); shops++; continue; }
+				const src = t.kind === 'sign' ? st.signData?.[key] ?? st.npcData?.[key] : st.npcData?.[key];
+				if (t.kind === 'sign') signs++; else people++;
+				expect(t.name, at).toBe(src.name);
+				expect(t.lines, at).toEqual(src.lines);
+				expect(t.intro, at).toEqual(src.introLines ?? []);
+				// 版の並び＝優先順。台詞を持つ版だけを抜くと、元のキーの順のまま
+				expect(t.variants.filter((v) => v.lines.length).map((v) => [v.key, v.lines]), at).toEqual(Object.entries(src.linesAfterBoss ?? {}));
+				expect(t.showWhen, at).toEqual(src.showWhen ?? []);
+				expect(t.hideWhen, at).toEqual(src.hideWhen ?? []);
+				for (const [, k] of JSON.stringify(t).matchAll(/\{\{([a-zA-Z]+)\}\}/g)) expect(out.talks.icons[k], `${at} ${k}`).toBeTruthy();
+			}
+		}
+	}
+	expect([people > 10, signs > 100, shops]).toEqual([true, true, 3]);
+	expect(out.talks.stages['field/7,14']['3,3'].marks).toEqual(['field:6,13']);
+	for (const [k, i] of Object.entries(out.talks.icons)) {
+		expect(out.sprites.sprites[i.sprite], k).toBeTruthy();
+		expect(out.sprites.palettes[i.palette], k).toBeTruthy();
+	}
+	expect(out.sprites.sprites.markBubble).toBeTruthy();
 });
