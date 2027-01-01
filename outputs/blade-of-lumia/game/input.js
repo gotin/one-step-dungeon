@@ -36,6 +36,7 @@
 
 import { MOVE_STEP, DASH_SPEED } from './constants.js';
 import { resumeAudio } from '../shared/sounds.js';
+import { isLocalDev } from './dev-tools.js';
 
 /**
  * 入力ハンドラを登録し、heldKeys と processHeldKeys を返す factory。
@@ -244,7 +245,8 @@ export function initInput(deps) {
 		// ❌ 消した（キュー84・2026-10-18 ユーザー決定）：Cmd（Meta）／Alt の単押しで道具を使っていた
 		//    ＝Cmd+R・Cmd+Shift+4 などの前半で矢が飛ぶ・爆弾が置かれた。道具は B だけ。
 		if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) togglePause(); return; }
-		if (e.key === 'g' || e.key === 'G') { e.preventDefault(); if (!e.repeat) toggleDebugMode(); return; }
+		// キュー119：デバッグ（無敵・すり抜け）は手元（localhost）だけ。本番では G を押しても何も起きない。
+		if ((e.key === 'g' || e.key === 'G') && isLocalDev()) { e.preventDefault(); if (!e.repeat) toggleDebugMode(); return; }
 	});
 
 	document.addEventListener('keyup', e => {

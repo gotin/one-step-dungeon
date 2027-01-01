@@ -12,6 +12,7 @@ import { playSound, playBgm, stopBgm, setBossBgmIntensity } from '../shared/soun
 import { SAVE_KEY, CLEARED_KEY, BEST_TIME_KEY, ALTAR_EXIT_ID } from './constants.js';
 import { writeCarry, snapshotCarry } from './carry-over.js';
 import { formatPlayTime, recordClearTime } from './play-time.js';
+import { isEditorPreview } from './dev-tools.js';
 import { playStatsItems } from './play-stats.js';
 
 /**
@@ -774,7 +775,7 @@ export function createBoss(deps) {
 		// セーブは上で消える∴値は生きている player から読む。
 		// エディタのプレビュー（途中の部屋から始まる）は比べて見せるだけで書かない
 		// ＝数秒の「クリア」が本番の自己ベストを上書きしない。
-		const isPreview = new URLSearchParams(location.search).get('fromEditor') === '1';
+		const isPreview = isEditorPreview();
 		const bestStore = isPreview
 			? { getItem: (k) => localStorage.getItem(k), setItem: () => {} }
 			: localStorage;

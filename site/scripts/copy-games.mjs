@@ -17,6 +17,10 @@ const SKIP_DIRS = new Set([
   "scripts",
   "playwright-report",
   "test-results",
+  // エディタと参考画像は手元（ローカル）だけで使う＝本番に配らない（Blade of Lumia 実行キュー119・2027-01-01 ユーザー決定）。
+  // ゲームはどちらも読まない（ゲームが読むのは work/ のマップ JSON だけ）。
+  "editor",
+  "refs",
 ]);
 const SKIP_TOP_FILES = new Set(["index.html", "index.css", "vite.config.mjs"]);
 const SKIP_FILES = new Set([
