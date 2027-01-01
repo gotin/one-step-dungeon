@@ -98,6 +98,7 @@ export function createCombat(deps) {
 		updateBossHpBar, checkBossPhase,
 		openShop, startDialog,
 		hasCleared,
+		getHeroSpriteName, getHeroPalName,
 		isShieldBlockingDir, showShieldBlockEffect,
 		spawnDropEffect,
 		getStageMoves,
@@ -136,13 +137,43 @@ export function createCombat(deps) {
 	const QUEEN_SIDE_SWORD_LIFT = 3 / 32;   // tests/queen-player.spec.js が同じ値を見る
 	const SWORD_HELD_GEO = {
 		//        スプライト名        ox      oy      w  h   flipX   zi
-		down:  { spr: 'swordHeldDown',  ox:  0.47, oy:  0.64, w: T, h: L, flipX: false, zi: '8'  },
+		// 下向きは柄（剣の絵の行2〜3）を構えの拳（heroDAtk の行25〜26・列18〜19）の高さに置き、
+		// 拳だけを剣の上に重ね直す（DOWN_FIST）＝柄頭と鍔のあいだを握って見える。
+		// 2027-01-01 ユーザー指摘「下向きの時に剣を握ってるようにみえない」＝旧 oy 0.64 は柄が胸の高さ・
+		// 拳の位置に鍔が来て、しかも剣が手前に描かれるので拳が鍔の下に隠れていた。
+		down:  { spr: 'swordHeldDown',  ox:  0.47, oy:  0.72, w: T, h: L, flipX: false, zi: '8'  },
 		// 上向きは剣を「頭の真裏」に立てる＝柄と手は頭に隠れ、刃だけが頭上に出る
 		// （前へ突き出した手は奥にある∴カメラからは頭の陰＝sprites-player heroUAtk）。
 		up:    { spr: 'swordHeldUp',    ox:  0.36, oy: -0.34, w: T, h: L, flipX: false, zi: '-1' },
 		right: { spr: 'swordHeldRight', ox:  0.78, oy:  0.61, w: L, h: T, flipX: false, zi: '8'  },
 		left:  { spr: 'swordHeldRight', ox: -0.62, oy:  0.61, w: L, h: T, flipX: true,  zi: '8'  },
 	};
+
+	// 下向きの構えの拳（勇者の絵の中の位置・セル単位）。勇者の絵（heroDAtk）と金の装束（heroDAtkGold＝4倍の細かさの
+	// 同じポーズ）は同じ位置。女王（queenDAtk）は手の位置が違う＝重ねない・剣も旧位置（oy 0.64）のまま。
+	// 2027-01-01：腕を前へ出した絵にしたので、拳だけでなく前腕ごと（列17〜21・行22〜26）を剣の上に重ねる
+	// ＝柄頭は手の奥に隠れる（カメラへ突き出している）。⚠️ 金の装束（heroDAtkGold）の腕はまだ垂れたまま。
+	const DOWN_FIST = { x: 17 / 32, y: 22 / 32, w: 5 / 32, h: 5 / 32 };
+	const QUEEN_DOWN_SWORD_OY = 0.64;
+
+	// 拳の部分だけを勇者の絵から切り出して剣の上に置く（絵は描き足さない＝今の勇者の絵をそのまま窓から見せる）
+	function swordFistEl(player, cellPx) {
+		const cv = makeSprite(getHeroSpriteName(), getHeroPalName(), false, false);
+		if (!cv) return null;
+		const f = DOWN_FIST;
+		const el = document.createElement('div');
+		el.className = 'sword-held-fist';
+		el.style.cssText = 'position:absolute;pointer-events:none;overflow:hidden;z-index:9;'
+			+ `left:${Math.round((player.x + f.x) * cellPx)}px;top:${Math.round((player.y + f.y) * cellPx)}px;`
+			+ `width:${Math.round(f.w * cellPx)}px;height:${Math.round(f.h * cellPx)}px;`;
+		cv.style.cssText = 'position:absolute;transform:none;image-rendering:pixelated;pointer-events:none;'
+			+ `left:${Math.round(player.x * cellPx) - Math.round((player.x + f.x) * cellPx)}px;`
+			+ `top:${Math.round(player.y * cellPx) - Math.round((player.y + f.y) * cellPx)}px;`;
+		cv.style.setProperty('width',  `${cellPx}px`, 'important');
+		cv.style.setProperty('height', `${cellPx}px`, 'important');
+		el.appendChild(cv);
+		return el;
+	}
 
 	// 構えている剣を「今の向き」で描き直す（既にあれば捨ててから作る）。
 	// Phase 5.5g6: 寿命は setTimeout（実時間）ではなく攻撃ポーズの窓（_atkUntil・論理時間）
@@ -161,8 +192,10 @@ export function createCombat(deps) {
 		const base    = SWORD_HELD_GEO[heroDir] ?? SWORD_HELD_GEO.down;
 		// 女王ルミア（クリア後・キュー108／109）の横向きは手が勇者より高い（queenRAtk の手＝20 行）
 		// ＝剣を QUEEN_SIDE_SWORD_LIFT だけ上げる（2026-11-15 ユーザー指摘「剣の位置が女王の手の位置より２ドットぐらい下」）。
-		const geo     = (hasCleared?.() && (heroDir === 'right' || heroDir === 'left'))
-			? { ...base, oy: base.oy - QUEEN_SIDE_SWORD_LIFT } : base;
+		const queen   = !!hasCleared?.();
+		const geo     = (queen && (heroDir === 'right' || heroDir === 'left'))
+			? { ...base, oy: base.oy - QUEEN_SIDE_SWORD_LIFT }
+			: (queen && heroDir === 'down') ? { ...base, oy: QUEEN_DOWN_SWORD_OY } : base;
 
 		const cv = makeSprite(geo.spr, tier?.pal ?? 'sword', false, geo.flipX);
 		if (!cv) return;
@@ -194,6 +227,10 @@ export function createCombat(deps) {
 		// （AURA_SWORD_REACH＝1マス先の敵まで）と見た目を揃える。剣より奥に置く（先に足す）。
 		if (hasSwordAura(player)) charLayerEl.appendChild(swordAuraEl(heroDir, geo, player, cellPx));
 		charLayerEl.appendChild(el);
+		if (heroDir === 'down' && !queen) {
+			const fist = swordFistEl(player, cellPx);
+			if (fist) charLayerEl.appendChild(fist);
+		}
 	}
 
 	// オーラの帯＝剣の刃の中ほどから、切っ先の1マス先まで。根元の太さは剣より少し太い程度で、
@@ -228,7 +265,7 @@ export function createCombat(deps) {
 
 	// 構えている剣を消す（攻撃ポーズの窓が切れたときに game.js から呼ぶ）
 	function clearSwordHeld() {
-		document.querySelectorAll('.sword-held, .sword-aura').forEach(el => el.remove());
+		document.querySelectorAll('.sword-held, .sword-held-fist, .sword-aura').forEach(el => el.remove());
 	}
 
 	// 出ていなければ描く（チャージ中の「出しっぱなし」維持用。

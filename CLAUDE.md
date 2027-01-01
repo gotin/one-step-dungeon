@@ -16,7 +16,8 @@
 3. 本番に出すときは `develop` → `main` の PR を作り、マージする。マージ＝本番公開（Vercel の production ブランチが `main`）。
 
 - `main` と `develop` は GitHub のブランチ保護で直接 push できない（PR 必須・承認数0・管理者も対象・force push と削除は禁止）。
-- PR のマージは、ユーザーに頼まれたときだけ行う。特に `develop` → `main` は本番公開なので必ず確認する。
+- コミット・push・PR 作成はユーザーの許可なしで行う（2027-01-01 ユーザー指示「もう今後はコミットについて私の許可はいらない。都度PRつくって進めて、動作確認できるところまで進んだら動作確認してそれまでのstackをマージして本番反映」）。
+- PR のマージと本番反映（`develop` → `main`）は、ユーザーが動作確認して OK を出してから行う（OK が出たら、それまでに積んだ PR をマージして本番まで進めてよい）。
 - develop のプレビュー：`https://one-step-dungeon-git-develop-go-kojima-s-projects.vercel.app/`（Deployment Protection 付き。`vercel curl` で読める）。
 - プレビューの DB は開発用の Neon ブランチ（Vercel の Preview 環境の `DATABASE_URL` / `DATABASE_URL_UNPOOLED` だけを開発用に差し替えてある）。本番の記事は読まない・書かない。
 - ブログの記事の投稿・編集は DB への書き込みなので、ブランチとは関係なく本番の管理画面か CLI（`POST_ENV_FILE=.env.post.production`）で行う。

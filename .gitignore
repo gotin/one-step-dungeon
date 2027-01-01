@@ -2,3 +2,8 @@
 .secrets/
 # Blade of Lumia のプレイメモ（プレビューで書いた作業メモ＝手元で Claude が読む入力。履歴は要らない）
 outputs/blade-of-lumia/work/playtest-notes.json
+
+# iPhone の移植版：書き出した素材（outputs/blade-of-lumia/scripts/export-ios-assets.mjs の生成物）
+ios/BladeOfLumia/Generated/
+ios/**/xcuserdata/
+ios/.build/

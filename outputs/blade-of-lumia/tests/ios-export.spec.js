@@ -1,0 +1,118 @@
+// tests/ios-export.spec.js – iPhone の移植版へ渡す素材の書き出し（キュー120 段1・2027-01-01）
+//
+// 何のためのテストか：`scripts/export-ios-assets.mjs` が書いた JSON を、iPhone 版と同じ読み方で
+// 読み戻し、Web 版の単一の真実（SPRITES・PAL・describeCell）と突き合わせる。
+// 書き出しが黙って絵を崩す・セルの見た目を取り違えると、iPhone 版だけ見た目がずれて
+// Web 版のテストでは誰も気づけない∴ここで弾く。
+//
+// 検証内容：
+//   ①: 絵の格子を読み戻すと SPRITES と1ドットも違わない（全フレーム）
+//   ②: 開始の画面（field 7,14）の全セルが describeCell と同じ絵・パレット・左右反転を指す
+//   ③: 検証専用の層（test_mechanics）を持っていかない・ゲームと同じ liftGroundTiles 後の姿
+//       （2027-01-01 時点のマップは lift しても変わらない＝地面は移し済み。lift の有無はこの
+//        テストでは見分けられない＝tiles 層に地面を書いたデータが入ったときの保険として残す）
+//   歯の確認（2027-01-01）：格子の番号を1つずらす → ① 赤／敵・プレイヤーを盤面に混ぜる → ② 赤
+//   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
+
+import { test, expect } from '@playwright/test';
+import { execFileSync } from 'child_process';
+import { readFileSync, mkdtempSync } from 'fs';
+import { tmpdir } from 'os';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { SPRITES, PAL } from '../shared/sprites.js';
+import { describeCell } from '../shared/cell-appearance.js';
+import { liftGroundTiles } from '../shared/ground-layer.js';
+
+const GAME_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
+const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
+
+let out;
+test.beforeAll(() => {
+	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
+	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
+	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json') };
+	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
+	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
+	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
+		for (const st of Object.values(layer.stages ?? {})) {
+			for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) describeCell(st, r, c, undefined, layerKey);
+		}
+	}
+});
+
+test('① 絵の格子を読み戻すと SPRITES と同じ', () => {
+	let frames = 0;
+	for (const [name, s] of Object.entries(out.sprites.sprites)) {
+		const src = SPRITES[name];
+		expect(src, name).toBeTruthy();
+		expect(s.frames.length, name).toBe(src.length);
+		s.frames.forEach((str, fi) => {
+			const decoded = [];
+			for (let y = 0; y < s.h; y++) {
+				const row = [];
+				for (let x = 0; x < s.w; x++) row.push(DIGITS.indexOf(str[y * s.w + x]));
+				decoded.push(row);
+			}
+			expect(decoded, `${name}#${fi}`).toEqual(src[fi].map((r) => [...r]));
+			frames++;
+		});
+	}
+	expect(frames).toBeGreaterThan(1000);
+	// パレットには穴がある（islandCorner＝9〜16 番が未定義）＝JSON では null。iPhone 版は null を使わない色として読む
+	for (const [name, colors] of Object.entries(out.sprites.palettes)) expect(colors, name).toEqual(Array.from(PAL[name], (v) => v ?? null));
+});
+
+test('② 開始の画面の全セルが describeCell と同じ絵を指す', () => {
+	const { layer, stage } = out.map.startPos;
+	const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
+	liftGroundTiles(map);
+	const st = map.layers[layer].stages[stage];
+	const exported = out.cells.stages[`${layer}/${stage}`];
+	expect(exported.rows).toBe(st.rows);
+	expect(exported.cols).toBe(st.cols);
+	let objs = 0;
+	for (let r = 0; r < st.rows; r++) {
+		for (let c = 0; c < st.cols; c++) {
+			const d = describeCell(st, r, c, undefined, layer);
+			const look = out.cells.looks[exported.cells[r][c]];
+			const at = `${stage} (${r},${c})`;
+			expect(look.base, at).toBe(d.baseColor);
+			expect(look.ground, at).toEqual(d.ground ? [d.ground.spr, d.ground.pal] : null);
+			if (d.obj && d.obj.role !== 'entity') {
+				expect(look.obj, at).toEqual(d.obj.flipX ? [d.obj.spr, d.obj.pal, 1] : [d.obj.spr, d.obj.pal]);
+				objs++;
+			} else {
+				expect(look.obj, at).toBeNull();
+			}
+			expect(look.objConnect?.sprs.map((p) => p[0]) ?? null, at).toEqual(d.objConnect?.sprs ?? null);
+		}
+	}
+	// 開始の画面には山・木が並ぶ＝物の絵が1つも無ければ取り違え
+	expect(objs).toBeGreaterThan(20);
+});
+
+test('③ 検証専用の層を持っていかない・地面は下地へ移した後の姿', () => {
+	expect(out.map.layers.test_mechanics).toBeUndefined();
+	expect(Object.keys(out.cells.stages).some((k) => k.startsWith('test_mechanics/'))).toBe(false);
+	const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
+	delete map.layers.test_mechanics;
+	liftGroundTiles(map);
+	expect(out.map).toEqual(map);
+});
+
+test('④ 盤面が指す絵とパレットがすべて書き出されている', () => {
+	const missing = new Set();
+	const check = (p) => {
+		if (!out.sprites.sprites[p[0]]) missing.add(`spr:${p[0]}`);
+		if (!out.sprites.palettes[p[1]]) missing.add(`pal:${p[1]}`);
+	};
+	for (const look of out.cells.looks) {
+		if (look.ground) check(look.ground);
+		if (look.obj) check(look.obj);
+		for (const conn of [look.groundConnect, look.objConnect]) conn?.sprs.forEach(check);
+	}
+	expect([...missing]).toEqual([]);
+	expect(Object.keys(out.cells.stages).length).toBeGreaterThan(400);
+});

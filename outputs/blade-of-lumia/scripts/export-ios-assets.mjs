@@ -1,0 +1,161 @@
+// キュー120 段1：iPhone の移植版（ios/BladeOfLumia）へ渡す素材を書き出す。
+//
+// 何を書き出すか：
+//   ① map.json     … マップ（work/blade-of-lumia.json）に、ゲームが読み込み時にかける
+//                    liftGroundTiles（tiles 層の地面を下地へ）をかけた後の姿。iPhone 版の
+//                    動き（通れるか・画面の移り先）はこれを読む。
+//   ② cells.json   … 画面ごと・セルごとの「何を描くか」。shared/cell-appearance.js の
+//                    describeCell（1セルの見た目の単一の真実）の答えをそのまま写す＝
+//                    地面のつなぎ目・肌・変種の選び方を Swift へ移さない（二重に持たない）。
+//   ④ rules.json   … 歩けるかの決まり（game/passable.js の tilePassable の「状態の無い」部分）。
+//                    徒歩で立てないタイル（shared/tiles.js FOOT_SOLID_TILES）・始めは閉じている
+//                    開閉タイル（statefulTileClosed に空の状態を渡した答え）・鍵扉・水。
+//                    Swift 側に集合を手で写さない（写すと片方だけ直して食い違う）。
+//   ③ sprites.json … 絵（SPRITES）とパレット（PAL）。フレームはパレット番号の格子を
+//                    1文字ずつ（0-9a-z＝36 色まで）並べた文字列にする。iPhone 版は起動時に
+//                    これから SKTexture を作る（画像にしない＝パレット違いを同じ格子に当てられる）。
+//
+// 出力先は ios/BladeOfLumia/Generated/（生成物＝git に入れない）。
+// 使い方：node outputs/blade-of-lumia/scripts/export-ios-assets.mjs [出力先]
+
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describeCell } from '../shared/cell-appearance.js';
+import { liftGroundTiles } from '../shared/ground-layer.js';
+import { SPRITES, PAL } from '../shared/sprites.js';
+import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
+import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
+import { SWORD_TIERS } from '../shared/items.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const GAME_DIR = resolve(HERE, '..');
+const REPO_DIR = resolve(GAME_DIR, '../..');
+const OUT_DIR = resolve(process.argv[2] ?? join(REPO_DIR, 'ios/BladeOfLumia/Generated'));
+
+// 検証専用の層（テストの試し場）は遊ぶ人に見せない＝iPhone 版へ持っていかない
+const SKIP_LAYERS = new Set(['test_mechanics']);
+
+const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
+for (const k of SKIP_LAYERS) delete map.layers[k];
+liftGroundTiles(map);
+
+// ── ② セルの描き方 ────────────────────────────────────────────
+// 1枚の絵＝[スプライト名, パレット名, 左右反転]。同じ見た目のセルは1つにまとめ、
+// 画面はその番号の格子で持つ（7万セルのうち見た目の種類はずっと少ない）。
+const looks = [];
+const lookIndex = new Map();
+const usedSprites = new Set();
+const usedPals = new Set();
+
+function part(spr, pal, flipX = false) {
+	usedSprites.add(spr);
+	usedPals.add(pal);
+	return flipX ? [spr, pal, 1] : [spr, pal];
+}
+
+function connectParts(conn) {
+	if (!conn) return null;
+	usedPals.add(conn.pal);
+	return {
+		sprs: conn.sprs.map((s) => part(s, conn.pal)),
+		// 不透明な部品（橋・空・穴・壁）はセルをパレットの 2 番の色で塗ってから重ねる
+		// （game/render-board.js の drawConnectTile と同じ）
+		fill: conn.opaque ? (PAL[conn.pal]?.[2] ?? null) : null,
+	};
+}
+
+function lookOf(d) {
+	const look = {
+		base: d.baseColor,
+		ground: d.ground ? part(d.ground.spr, d.ground.pal) : null,
+		groundConnect: connectParts(d.groundConnect),
+		objConnect: connectParts(d.objConnect),
+		// 敵・プレイヤー（role='entity'）は盤面に描かない＝iPhone 版も実体として別に描く
+		obj: d.obj && d.obj.role !== 'entity' ? part(d.obj.spr, d.obj.pal, d.obj.flipX) : null,
+		// 状態で絵が変わる物（宝箱・扉など）は基本形を描き、状態は iPhone 版の分岐が持つ
+		stateful: d.obj?.role === 'stateful' ? 1 : 0,
+	};
+	const key = JSON.stringify(look);
+	let i = lookIndex.get(key);
+	if (i === undefined) {
+		i = looks.length;
+		looks.push(look);
+		lookIndex.set(key, i);
+	}
+	return i;
+}
+
+const stages = {};
+for (const [layerKey, layer] of Object.entries(map.layers)) {
+	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
+		const grid = [];
+		for (let r = 0; r < st.rows; r++) {
+			const row = [];
+			for (let c = 0; c < st.cols; c++) row.push(lookOf(describeCell(st, r, c, undefined, layerKey)));
+			grid.push(row);
+		}
+		stages[`${layerKey}/${stageKey}`] = { rows: st.rows, cols: st.cols, cells: grid };
+	}
+}
+
+// プレイヤーと剣は盤面の記述に出てこない（entity）∴名前で足す（段4〜6 で使う）
+for (const name of Object.keys(SPRITES)) {
+	if (/^hero/.test(name) || /^sword/i.test(name)) usedSprites.add(name);
+}
+usedPals.add('hero');
+// 構えた剣の色＝剣のティアのパレット（game/combat.js drawSwordHeld の `tier.pal ?? 'sword'`）
+usedPals.add('sword');
+for (const t of SWORD_TIERS) usedPals.add(t.pal);
+
+// ── ③ 絵とパレット ────────────────────────────────────────────
+const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
+function encodeFrame(frame) {
+	let s = '';
+	for (const row of frame) {
+		for (const v of row) {
+			if (!(v >= 0 && v < DIGITS.length)) throw new Error(`パレット番号が 0〜35 の外: ${v}`);
+			s += DIGITS[v];
+		}
+	}
+	return s;
+}
+
+const sprites = {};
+for (const name of [...usedSprites].sort()) {
+	const frames = SPRITES[name];
+	if (!frames) throw new Error(`絵が無い: ${name}`);
+	sprites[name] = { w: frames[0][0].length, h: frames[0].length, frames: frames.map(encodeFrame) };
+}
+const palettes = {};
+for (const name of [...usedPals].sort()) {
+	if (!PAL[name]) throw new Error(`パレットが無い: ${name}`);
+	palettes[name] = PAL[name];
+}
+
+mkdirSync(OUT_DIR, { recursive: true });
+const write = (file, obj) => {
+	const text = JSON.stringify(obj);
+	writeFileSync(join(OUT_DIR, file), text);
+	return `${file} ${(text.length / 1024).toFixed(0)}KB`;
+};
+console.log(`出力先: ${OUT_DIR}`);
+console.log(write('map.json', map));
+console.log(write('cells.json', { version: 1, looks, stages }));
+// ── ④ 歩けるかの決まり ────────────────────────────────────────
+const rules = {
+	version: 1,
+	footSolid: [...FOOT_SOLID_TILES].sort(),
+	// 状態が空（始めて入った画面）のとき閉じている開閉タイル＝門・壊せる壁・茂み・石など
+	closedAtStart: [...STATEFUL_TILES].filter((t) => statefulTileClosed(t, '0,0', {})).sort(),
+	door: TILE.DOOR,
+	water: TILE.WATER,
+	// 画面を移ったときの着地だけで壁になるタイル（game/game.js ARRIVAL_WALL_TILES のうち
+	// FOOT_SOLID_TILES に無い物＝スイッチ類。部屋の中では踏めるが、境界に着地させない）
+	arrivalWall: [TILE.SWITCH, TILE.SWITCH_RED, TILE.SWITCH_BLUE].sort(),
+	// 剣で切れる茂み（game/combat.js cutBush。怨念のもやは剣がすり抜ける＝入れない）
+	bush: TILE.BUSH,
+};
+console.log(write('rules.json', rules));
+console.log(write('sprites.json', { version: 1, palettes, sprites }));
+console.log(`画面 ${Object.keys(stages).length}・見た目 ${looks.length} 種・絵 ${Object.keys(sprites).length} 枚・パレット ${Object.keys(palettes).length} 種`);

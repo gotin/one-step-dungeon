@@ -306,6 +306,16 @@ PLAYER_SPRITES.heroDAtk = pose(PLAYER_SPRITES.heroD[0], [
 	[31, 14, 0], [31, 13, 0], [31, 12, 1], [31, 11, 1], [31, 10, 1],
 ]);
 
+// 2027-01-01 ユーザー指摘「腕が剣を前に突き出すような形にならないと変」＝左腕（我々から見て右・列22〜23）が
+// 立ち絵のまま垂れていた。垂れた腕を消して胴の右端を列21にし、肩から内側・手前へ出た前腕（縮んで見える袖）が
+// 拳につながる形にした（ユーザー判定 OK）。前腕と拳は剣の上に重ね直す（game/combat.js DOWN_FIST）。
+PLAYER_SPRITES.heroDAtk = pose(PLAYER_SPRITES.heroDAtk[0], [
+	[22, 21, 1], [22, 22, 0],                                   // 垂れていた腕の肩を閉じる
+	[23, 21, 1], [23, 22, 0], [23, 23, 0],                      // 胴の右端（前腕の内側の線の始まり (23,18) は置かない＝ユーザー判定「手の左上の黒い点は無い方がいい」）
+	[24, 17, 1], [24, 20, 4], [24, 21, 1], [24, 22, 0], [24, 23, 0],   // 袖（前へ出た前腕）
+	[25, 17, 1], [25, 20, 4], [25, 22, 0],                      // 袖口の下に拳（行25〜26・列18〜19）
+]);
+
 // 右向き＝右腕を前方へ 3px 伸ばす（既存の手は col23 にある）。
 PLAYER_SPRITES.heroRAtk = pose(PLAYER_SPRITES.heroR[0], [
 	[22, 25, 1], [22, 26, 1], [22, 27, 1],                      // 腕の上輪郭
@@ -1608,6 +1618,16 @@ const GOLD_HERO_ROWS = {
 };
 for (const [name, frames] of Object.entries(GOLD_HERO_ROWS)) {
 	PLAYER_SPRITES[name] = frames.map((f) => f.map((row) => decodeGoldRow(row)));
+}
+// 金の装束の下向きの構え：体（首の線＝行19 より下）は勇者の絵と同じ（tests/gold-garb.spec.js ⑥）＝
+// 2027-01-01 に描き直した勇者の腕（heroDAtk）を、金の絵の細かさ（K 倍）に広げて体の行へ写す。
+{
+	const gold = PLAYER_SPRITES.heroDAtkGold[0];
+	const src  = PLAYER_SPRITES.heroDAtk[0];
+	const K = gold.length / 32;
+	for (let y = 20 * K; y < gold.length; y++) {
+		gold[y] = src[Math.floor(y / K)].flatMap((v) => Array(K).fill(v));
+	}
 }
 
 // ── NPC ────────────────────────────────────────────────────────

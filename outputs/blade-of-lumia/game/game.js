@@ -1261,6 +1261,7 @@ const { checkStoneOnSwitch, evaluateConditions, refreshGates } = createCondition
 		openShop:    (sd, posKey) => fx.openShop(sd, posKey),
 		startDialog: (r, c, t) => fx.startDialog(r, c, t),
 		hasCleared,
+		getHeroSpriteName, getHeroPalName,   // 下向きの構えで拳を剣の上に重ねる（combat.js drawSwordHeld）
 		isShieldBlockingDir:   (dx, dy) => fx.isShieldBlockingDir(dx, dy),
 		showShieldBlockEffect: (x, y) => fx.showShieldBlockEffect(x, y),
 		// Phase 5.5k k-4: 盾騎士の正面ブロックはプレイヤーを1歩弾き返す＝押した先の
