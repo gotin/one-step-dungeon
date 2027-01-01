@@ -4,7 +4,7 @@
 //   ・キャラが重なるセル（x が半端なら左右2列・y が半端なら上下2行）がすべて歩けるなら進める
 //   ・歩けないセル＝FOOT_SOLID_TILES・水（tiles でも bgTiles でも）・始めは閉じている開閉タイル・鍵扉
 //   ・盤の外のセルは「画面の端」＝歩ける（Web 版 isPassable と同じ）。出た後の行き先は StageTravel が決める
-// 状態（開いた門・切った茂み・押した石）と、はしご・羽衣は後の段で足す。
+// 状態のうち切った茂み（cleared）は段6で足した。開いた門・押した石と、はしご・羽衣は後の段で足す。
 
 import Foundation
 
@@ -14,6 +14,8 @@ struct MapFile: Decodable {
 		let cols: Int
 		let tiles: [[String]]
 		let bgTiles: [String: String]?
+		/// 切った茂みが、画面を出ると戻る部屋（Web 版 stage.regrowBushes・キュー95）
+		var regrowBushes: Bool? = nil
 	}
 	struct Layer: Decodable {
 		let stages: [String: Stage]
@@ -35,6 +37,8 @@ struct WalkRules: Decodable {
 	let water: String
 	/// 画面を移ったときの着地だけで壁になるタイル（スイッチ類＝部屋の中では踏める）
 	let arrivalWall: [String]
+	/// 剣で切れる茂み（段6）
+	var bush: String = "u"
 
 	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
 	/// 着地で立てないタイル（Web 版 game/game.js arrivalTileBlocked の「状態の無い」部分）
@@ -62,6 +66,8 @@ struct Walker {
 	var dir: Dir = .down
 	let stage: MapFile.Stage
 	private let blocked: Set<String>
+	/// 切った茂みのセル（"行,列"）＝歩ける（Web 版 ss.cutBushes）
+	var cleared: Set<String> = []
 
 	init(stage: MapFile.Stage, rules: WalkRules, row: Int, col: Int) {
 		self.stage = stage
@@ -82,6 +88,7 @@ struct Walker {
 	/// セル (r, c) に立てるか（盤の外は「画面の端」＝立てる。出たら StageTravel が隣の画面へ移す）
 	func cellWalkable(_ r: Int, _ c: Int) -> Bool {
 		guard r >= 0, r < stage.rows, c >= 0, c < stage.cols else { return true }
+		if cleared.contains("\(r),\(c)") { return true }
 		let t = stage.tiles[r][c]
 		if blocked.contains(t) { return false }
 		if stage.bgTiles?["\(r),\(c)"] == "~" { return false }

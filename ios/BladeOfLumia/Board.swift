@@ -65,8 +65,11 @@ final class BoardNode: SKNode {
 	/// 2 コマの絵（木・人）を 400ms ごとに切り替える（shared/sprites.js の startAnimLoop と同じ間隔）
 	private var animated: [(node: SKSpriteNode, part: CellsFile.Part)] = []
 	private weak var atlas: SpriteAtlas?
+	/// セル（"行,列"）ごとの物の絵（段6：切った茂みを消す）
+	private var objNodes: [String: SKSpriteNode] = [:]
 
-	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat) {
+	/// cleared＝切った茂みのセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes）
+	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = []) {
 		rows = stage.rows
 		cols = stage.cols
 		self.cell = cell
@@ -74,7 +77,7 @@ final class BoardNode: SKNode {
 		super.init()
 		for r in 0..<rows {
 			for c in 0..<cols {
-				draw(looks[stage.cells[r][c]], r: r, c: c, atlas: atlas)
+				draw(looks[stage.cells[r][c]], r: r, c: c, atlas: atlas, skipObj: cleared.contains("\(r),\(c)"))
 			}
 		}
 		if !animated.isEmpty {
@@ -93,10 +96,22 @@ final class BoardNode: SKNode {
 
 	/// セル (r, c) の中心（盤面ノードの座標）
 	func center(r: CGFloat, c: CGFloat) -> CGPoint {
-		CGPoint(x: (c + 0.5) * cell, y: (CGFloat(rows) - r - 0.5) * cell)
+		point(r: r + 0.5, c: c + 0.5)
 	}
 
-	private func draw(_ look: CellsFile.Look, r: Int, c: Int, atlas: SpriteAtlas) {
+	/// セル単位の位置（行 r・列 c＝左上が 0,0・下向きに増える）を盤面ノードの座標へ
+	func point(r: CGFloat, c: CGFloat) -> CGPoint {
+		CGPoint(x: c * cell, y: (CGFloat(rows) - r) * cell)
+	}
+
+	/// セル (r, c) の物の絵を消す（切った茂み）
+	func removeObj(r: Int, c: Int) {
+		guard let n = objNodes.removeValue(forKey: "\(r),\(c)") else { return }
+		n.removeFromParent()
+		animated.removeAll { $0.node === n }
+	}
+
+	private func draw(_ look: CellsFile.Look, r: Int, c: Int, atlas: SpriteAtlas, skipObj: Bool) {
 		let pos = center(r: CGFloat(r), c: CGFloat(c))
 		var z: CGFloat = 0
 		func rect(_ color: String?) {
@@ -106,9 +121,10 @@ final class BoardNode: SKNode {
 			z += 1
 			addChild(n)
 		}
-		func sprite(_ p: CellsFile.Part) {
+		@discardableResult
+		func sprite(_ p: CellsFile.Part) -> SKSpriteNode? {
 			guard let tex = atlas.texture(p.sprite, palette: p.palette, flipX: p.flipX),
-				  let size = atlas.size(p.sprite) else { return }
+				  let size = atlas.size(p.sprite) else { return nil }
 			let n = SKSpriteNode(texture: tex)
 			// 32 ドット＝1 セル。大きい絵（64・96 ドット）は同じ倍率のままセルの中心に置く
 			n.size = CGSize(width: size.width / 32 * cell, height: size.height / 32 * cell)
@@ -117,15 +133,16 @@ final class BoardNode: SKNode {
 			z += 1
 			addChild(n)
 			if (atlas.frameCount(p.sprite) ?? 1) > 1 { animated.append((n, p)) }
+			return n
 		}
 		func connect(_ conn: CellsFile.Connect) {
 			if let fill = conn.fill { rect(fill) }
-			conn.sprs.forEach(sprite)
+			for p in conn.sprs { sprite(p) }
 		}
 
 		rect(look.base)
 		if let gc = look.groundConnect { connect(gc) } else if let g = look.ground { sprite(g) }
 		if let oc = look.objConnect { connect(oc) }
-		if let o = look.obj { sprite(o) }
+		if let o = look.obj, !skipObj { objNodes["\(r),\(c)"] = sprite(o) }
 	}
 }

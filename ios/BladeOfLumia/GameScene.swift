@@ -1,5 +1,6 @@
-// 段3〜5：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移る。
-// 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）。
+// 段3〜6：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切る。
+// 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン。
+// 段6の勇者は始めから木の剣を持っている（剣を拾う・ティアが上がるのは道具を移す段）。
 // 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
 
 import SpriteKit
@@ -28,6 +29,22 @@ final class GameScene: SKScene {
 	private var lastStepAt: TimeInterval = 0
 	private var stepCount = 0
 
+	// MARK: 段6 剣
+	private var swordClock = SwordClock()
+	/// 切った茂み（画面 "層/列,行" → セル "行,列" の集合）。Web 版 ss.cutBushes と同じく画面ごとに持つ
+	private var cutBushes: [String: Set<String>] = [:]
+	private var swordSprite: SKSpriteNode?
+	private var swordButton: SKShapeNode?
+	private var swordTouches: Set<ObjectIdentifier> = []
+	/// 最後の update の時刻（タッチで振るときの「今」）
+	private var now: TimeInterval = 0
+	/// 剣を振ったときの振動（段6の振動はこれ1つ）
+	private let swingHaptic = UIImpactFeedbackGenerator(style: .medium)
+	/// 木の剣のパレット（Web 版 SWORD_TIERS[0].pal）
+	private let swordPalette = "swordWood"
+
+	private var stageId: String { "\(layerName)/\(stageKey)" }
+
 	override func didMove(to view: SKView) {
 		backgroundColor = SKColor(red: 0.08, green: 0.09, blue: 0.12, alpha: 1)
 		view.isMultipleTouchEnabled = true
@@ -45,6 +62,7 @@ final class GameScene: SKScene {
 			stageKey = map.startPos.stage
 			walker = Walker(stage: stage, rules: rules, row: map.startPos.row, col: map.startPos.col)
 		}
+		swingHaptic.prepare()
 		#if DEBUG
 		applyDebugLaunchArguments()
 		#endif
@@ -55,8 +73,11 @@ final class GameScene: SKScene {
 	/// 自分の確かめ用（シミュレータは外からタッチを押せない）。DEBUG ビルドだけ効く起動引数：
 	///   -start 層/列,行/行/列   … 始める画面と位置（例 field/7,14/2/9）
 	///   -autoWalk 向き          … その向きを押しっぱなしにする（up/down/left/right）
-	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/7,14/2/9 -autoWalk right
+	///   -autoSwing 秒           … その間隔で剣を振り続ける（例 0.6）
+	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
+	private var autoSwing: TimeInterval = 0
+	private var lastAutoSwing: TimeInterval = 0
 
 	private func applyDebugLaunchArguments() {
 		let d = UserDefaults.standard
@@ -68,6 +89,7 @@ final class GameScene: SKScene {
 			walker = Walker(stage: stage, rules: rules, row: row, col: col)
 		}
 		autoWalk = d.string(forKey: "autoWalk").flatMap(Dir.init(rawValue:))
+		autoSwing = d.double(forKey: "autoSwing")
 	}
 	#endif
 
@@ -120,6 +142,25 @@ final class GameScene: SKScene {
 		btn.zPosition = 200
 		addChild(btn)
 		styleButton = btn
+
+		// 右の空き（盤面の右端から画面の右端まで）に剣のボタン＝右の親指（⑥ 横持ち）
+		let rightX = b.position.x + boardW
+		let radius = min(40, floor((size.width - rightX - 16) / 2))
+		let sb = SKShapeNode(circleOfRadius: radius)
+		sb.fillColor = SKColor(white: 1, alpha: 0.12)
+		sb.strokeColor = SKColor(white: 1, alpha: 0.4)
+		sb.lineWidth = 2
+		sb.position = CGPoint(x: rightX + (size.width - rightX) / 2, y: size.height * 0.32)
+		sb.zPosition = 200
+		let label = SKLabelNode(text: "剣")
+		label.fontName = "HiraginoSans-W6"
+		label.fontSize = radius * 0.6
+		label.fontColor = SKColor(white: 1, alpha: 0.8)
+		label.verticalAlignmentMode = .center
+		sb.addChild(label)
+		addChild(sb)
+		swordButton = sb
+		swordTouches.removeAll()
 	}
 
 	/// 今の画面の盤面と勇者だけを作り直す（画面を移ったとき＝操作のノードと押している指はそのまま）
@@ -129,7 +170,7 @@ final class GameScene: SKScene {
 		board?.removeFromParent()
 		// セルの大きさは整数の点にそろえる（端数で拡大するとセルの境目に下地がにじむ）
 		let cell = floor(min(size.height / CGFloat(stage.rows), size.width / CGFloat(stage.cols)))
-		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell)
+		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: cutBushes[stageId] ?? [])
 		let boardW = cell * CGFloat(stage.cols)
 		b.position = CGPoint(x: floor((size.width - boardW) / 2), y: floor((size.height - cell * CGFloat(stage.rows)) / 2))
 		addChild(b)
@@ -140,6 +181,7 @@ final class GameScene: SKScene {
 		h.zPosition = 100
 		b.addChild(h)
 		hero = h
+		swordSprite = nil
 		placeHero(animated: false)
 		return b
 	}
@@ -148,7 +190,9 @@ final class GameScene: SKScene {
 		guard let hero, let board, let walker, let atlas else { return }
 		// 左向きは右向きの絵を左右反転して描く（Web 版 shared/sprites-player.js：heroL は heroR と同じデータ＝描画時に flipX）
 		let name = ["up": "heroU", "down": "heroD", "left": "heroR", "right": "heroR"][walker.dir.rawValue]!
-		hero.texture = atlas.texture(name, palette: "hero", frame: stepCount % 2, flipX: walker.dir == .left)
+		// 構えている間は攻撃ポーズの絵（Web 版 heroDAtk・heroUAtk・heroRAtk／左は右の反転）
+		let posing = swordClock.posing(at: now)
+		hero.texture = atlas.texture(posing ? name + "Atk" : name, palette: "hero", frame: posing ? 0 : stepCount % 2, flipX: walker.dir == .left)
 		let p = board.center(r: CGFloat(walker.row), c: CGFloat(walker.col))
 		hero.removeAction(forKey: "walk")
 		if animated {
@@ -161,12 +205,24 @@ final class GameScene: SKScene {
 	// MARK: - 歩く
 
 	override func update(_ currentTime: TimeInterval) {
+		now = currentTime
 		#if DEBUG
 		let held = control?.current ?? autoWalk
+		if autoSwing > 0, currentTime - lastAutoSwing >= autoSwing {
+			lastAutoSwing = currentTime
+			swing()
+		}
 		#else
 		let held = control?.current
 		#endif
-		guard !isTransitioning, var w = walker, let d = held else { return }
+		// 構えが終わったら剣をしまい、ふつうの絵へ戻す
+		if swordSprite != nil, !swordClock.posing(at: currentTime) {
+			swordSprite?.removeFromParent()
+			swordSprite = nil
+			placeHero(animated: false)
+		}
+		// 構えている間は歩かない・向きも変えない（Web 版 movePlayer の _atkUntil）
+		guard !isTransitioning, !swordClock.posing(at: currentTime), var w = walker, let d = held else { return }
 		guard currentTime - lastStepAt >= stepSeconds else { return }
 		lastStepAt = currentTime
 		let moved = w.step(d)
@@ -193,12 +249,71 @@ final class GameScene: SKScene {
 			// 画面の外へ半マス出る歩きを見せてから切り替える（Web 版の 100ms と同じ）
 			run(.wait(forDuration: 0.1)) { [weak self] in
 				guard let self else { return }
+				// 切った茂みが戻る部屋（Web 版 regrowBushes）は、出たら戻す
+				if layer.stages[self.stageKey]?.regrowBushes == true { self.cutBushes[self.stageId] = nil }
 				self.stageKey = next
 				self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: w.dir)
+				self.walker?.cleared = self.cutBushes[self.stageId] ?? []
 				self.buildBoard()
 				self.isTransitioning = false
 			}
 		}
+	}
+
+	// MARK: - 剣
+
+	/// 剣を振る（Web 版 combat.js swordAttack の段6の範囲＝構え・剣の絵・振動・目の前の茂みを切る）
+	private func swing() {
+		guard !isTransitioning, let w = walker, let rules, let board, let atlas,
+			  swordClock.trySwing(at: now) else { return }
+		swingHaptic.impactOccurred()
+		swingHaptic.prepare()
+		placeHero(animated: false)   // 攻撃ポーズの絵・歩きの途中なら今のセルへ置き直す
+		showSword(w, board: board, atlas: atlas)
+
+		let f = Sword.frontCell(w)
+		if Sword.cut(stage: w.stage, rules: rules, cleared: w.cleared, r: f.r, c: f.c) == .cut {
+			let key = "\(f.r),\(f.c)"
+			cutBushes[stageId, default: []].insert(key)
+			walker?.cleared.insert(key)
+			board.removeObj(r: f.r, c: f.c)
+		}
+		// 水に立つ葦（.reedInWater）は Web 版だと一言出る＝吹き出しを作る段で足す
+	}
+
+	/// 構えた剣の位置（Web 版 combat.js SWORD_HELD_GEO）。勇者のセルの左上からのずれ ox・oy と大きさ w・h（セル単位）。
+	/// 勇者は左利き＝下向きでは剣が画面の右、上向きでは左。上向きだけ体の後ろ（頭の陰）に置く。
+	private static let swordGeo: [Dir: (spr: String, ox: CGFloat, oy: CGFloat, w: CGFloat, h: CGFloat, flipX: Bool, behind: Bool)] = {
+		let t: CGFloat = 0.24, l: CGFloat = 0.24 * 28 / 8
+		return [
+			.down: ("swordHeldDown", 0.47, 0.64, t, l, false, false),
+			.up: ("swordHeldUp", 0.36, -0.34, t, l, false, true),
+			.right: ("swordHeldRight", 0.78, 0.61, l, t, false, false),
+			.left: ("swordHeldRight", -0.62, 0.61, l, t, true, false),
+		]
+	}()
+
+	private func showSword(_ w: Walker, board: BoardNode, atlas: SpriteAtlas) {
+		swordSprite?.removeFromParent()
+		guard let g = Self.swordGeo[w.dir],
+			  let tex = atlas.texture(g.spr, palette: swordPalette, flipX: g.flipX) else { return }
+		let n = SKSpriteNode(texture: tex)
+		n.size = CGSize(width: g.w * board.cell, height: g.h * board.cell)
+		n.position = board.point(r: CGFloat(w.row) + g.oy + g.h / 2, c: CGFloat(w.col) + g.ox + g.w / 2)
+		n.zPosition = g.behind ? 99 : 101
+		board.addChild(n)
+		swordSprite = n
+	}
+
+	private func swordButtonHit(_ p: CGPoint) -> Bool {
+		guard let sb = swordButton else { return false }
+		let r = sb.frame.width / 2
+		// 指の当たりは見た目より少し広く取る（親指は的の縁を押しがち）
+		return hypot(p.x - sb.position.x, p.y - sb.position.y) <= r * 1.35
+	}
+
+	private func highlightSwordButton() {
+		swordButton?.fillColor = SKColor(white: 1, alpha: swordTouches.isEmpty ? 0.12 : 0.4)
 	}
 
 	// MARK: - タッチ
@@ -212,6 +327,12 @@ final class GameScene: SKScene {
 				layout()
 				return
 			}
+			if swordButtonHit(p) {
+				swordTouches.insert(ObjectIdentifier(t))
+				highlightSwordButton()
+				swing()
+				continue
+			}
 			if let c = control, c.begin(t, at: p) { touchOwners[ObjectIdentifier(t)] = c }
 		}
 	}
@@ -223,6 +344,7 @@ final class GameScene: SKScene {
 	override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
 		for t in touches {
 			touchOwners.removeValue(forKey: ObjectIdentifier(t))?.end(t)
+			if swordTouches.remove(ObjectIdentifier(t)) != nil { highlightSwordButton() }
 		}
 	}
 

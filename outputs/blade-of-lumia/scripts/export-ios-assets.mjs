@@ -26,6 +26,7 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
+import { SWORD_TIERS } from '../shared/items.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GAME_DIR = resolve(HERE, '..');
@@ -103,6 +104,9 @@ for (const name of Object.keys(SPRITES)) {
 	if (/^hero/.test(name) || /^sword/i.test(name)) usedSprites.add(name);
 }
 usedPals.add('hero');
+// 構えた剣の色＝剣のティアのパレット（game/combat.js drawSwordHeld の `tier.pal ?? 'sword'`）
+usedPals.add('sword');
+for (const t of SWORD_TIERS) usedPals.add(t.pal);
 
 // ── ③ 絵とパレット ────────────────────────────────────────────
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -149,6 +153,8 @@ const rules = {
 	// 画面を移ったときの着地だけで壁になるタイル（game/game.js ARRIVAL_WALL_TILES のうち
 	// FOOT_SOLID_TILES に無い物＝スイッチ類。部屋の中では踏めるが、境界に着地させない）
 	arrivalWall: [TILE.SWITCH, TILE.SWITCH_RED, TILE.SWITCH_BLUE].sort(),
+	// 剣で切れる茂み（game/combat.js cutBush。怨念のもやは剣がすり抜ける＝入れない）
+	bush: TILE.BUSH,
 };
 console.log(write('rules.json', rules));
 console.log(write('sprites.json', { version: 1, palettes, sprites }));
