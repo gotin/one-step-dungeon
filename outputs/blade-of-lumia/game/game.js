@@ -49,6 +49,7 @@ import { createQuickSwap, QUICK_SWAP_TOUCH_HOLD_MS } from './quick-swap.js';
 // ── 転移の石碑（キュー27）─────────────────────────────────────────
 import { createWarpMenu } from './warp-menu.js';
 import { initPlaytestNotes } from './playtest-notes.js';
+import { isEditorPreview } from './dev-tools.js';
 import { initSoundToggle } from './sound-toggle.js';
 import { warpStoneId, warpLandingCandidates, WARP_NO_LANDING_TILES, listWarpStones } from '../shared/warp-stones.js';
 import { noticeId } from '../shared/dialog-variants.js';
@@ -2622,7 +2623,8 @@ endingRestartEl?.addEventListener('click', () => {
 async function init() {
 	// URL パラメータ解析
 	const params     = new URLSearchParams(location.search);
-	const fromEditor = params.get('fromEditor') === '1';
+	// キュー119：プレビューは手元（localhost）だけ。本番で ?fromEditor=1 を付けても、ふつうのゲームとして始まる。
+	const fromEditor = isEditorPreview();
 	// 画面の座標（[field] 3,0）は作る人のための表示＝プレビューのときだけ見せる（2026-10-17 ユーザー指摘
 	// 「プレビューのときだけ？ gameモードのときは表示されないっけ？」＝実はゲームモードでも出ていた）。
 	// 文字は今までどおり更新する（テストが textContent を読む）＝見た目だけ隠す。
