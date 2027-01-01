@@ -123,11 +123,11 @@ test('④ 盤面が指す絵とパレットがすべて書き出されている'
 
 test('⑤ 戦いの数値が Web 版と同じ', () => {
 	const c = out.combat;
-	expect(Object.keys(c.enemies)).toEqual(['E']);
+	expect(Object.keys(c.enemies)).toEqual(['E', 'C']);
 	for (const [tile, e] of Object.entries(c.enemies)) {
 		const m = ENEMY_META[tile];
 		for (const k of ['name', 'hp', 'atk', 'def', 'speed', 'sprite', 'pal']) expect(e[k], `${tile}.${k}`).toBe(m[k]);
-		expect(e.roam).toEqual(m.roam);
+		expect(e.roam, `${tile}.roam`).toEqual(m.roam ?? null);
 		expect(e.slam).toEqual({ range: C.SLAM_RANGE, windupMs: C.SLAM_WINDUP_MS, cooldownMs: C.SLAM_COOLDOWN_MS, freezeMs: C.MELEE_FREEZE_MS });
 		expect(out.sprites.sprites[e.sprite], e.sprite).toBeTruthy();
 		expect(out.sprites.palettes[e.pal], e.pal).toBeTruthy();
