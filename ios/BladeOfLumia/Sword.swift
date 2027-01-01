@@ -25,6 +25,9 @@ enum Sword {
 		return (floorHalf(w.y2 + 2 * d.dy + 1), floorHalf(w.x2 + 2 * d.dx + 1))
 	}
 
+	/// 半マス単位の位置 → いるセル（Web 版 toTileIndex(v2/2) = floor((v2 + 1) / 2)）
+	static func tileIndex(_ v2: Int) -> Int { floorHalf(v2 + 1) }
+
 	private static func floorHalf(_ v: Int) -> Int { Int((Double(v) / 2).rounded(.down)) }
 
 	enum CutResult: Equatable {

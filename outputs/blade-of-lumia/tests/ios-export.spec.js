@@ -25,7 +25,7 @@ import { SPRITES, PAL } from '../shared/sprites.js';
 import { describeCell } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
-import { SWORD_TIERS } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK } from '../shared/items.js';
 import * as C from '../game/constants.js';
 
 const GAME_DIR = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -134,7 +134,13 @@ test('⑤ 戦いの数値が Web 版と同じ', () => {
 	}
 	for (const h of ['heart', 'heartHalf', 'heartEmpty']) expect(out.sprites.sprites[h], h).toBeTruthy();
 	expect(c).toMatchObject({ tickMs: C.TICK_MS, invincibleMs: C.INVINCIBLE_MS, hpPerHeart: C.HP_PER_HEART, swordReach: C.SWORD_REACH, respawnMoves: C.RESPAWN_MOVES });
-	expect(c.swordAtk).toEqual(SWORD_TIERS.map((t) => t.atk));
+	// 勇者の攻撃力は素手の分（BASE_ATK）を足した値＝剣の分だけを渡すと、巡回兵が木の剣1振りで倒れない（段8 の移植もれ）
+	expect(c.swords).toEqual(SWORD_TIERS.map((t) => ({ name: t.name, atk: BASE_ATK + t.atk, bonus: t.atk, sprite: t.sprite, pal: t.pal })));
+	expect(c.swords[0].atk, '木の剣1振りで巡回兵が倒れる').toBeGreaterThanOrEqual(c.enemies.E.hp);
+	for (const s of c.swords) {
+		expect(out.sprites.sprites[s.sprite], s.sprite).toBeTruthy();
+		expect(out.sprites.palettes[s.pal], s.pal).toBeTruthy();
+	}
 	const initial = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8').match(/hp: (\d+), maxHp: (\d+), maxHearts: \d+,/);
 	expect(c.heroMaxHp).toBe(Number(initial[2]));
 });

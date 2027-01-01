@@ -20,6 +20,11 @@ struct MapFile: Decodable {
 		var enemiesAlert: Bool? = nil
 		var enemyChase: [String: Bool]? = nil
 		var enemyHold: [String: Bool]? = nil
+		/// 床に落ちている物の指定（"行,列" → 段階など。段9 は剣だけ読む）
+		var floorItems: [String: FloorItem]? = nil
+	}
+	struct FloorItem: Decodable {
+		let swordTier: Int?
 	}
 	struct Layer: Decodable {
 		let stages: [String: Stage]
@@ -43,6 +48,8 @@ struct WalkRules: Decodable {
 	let arrivalWall: [String]
 	/// 剣で切れる茂み（段6）
 	var bush: String = "u"
+	/// 床に落ちている剣（段9）
+	var swordItem: String = "1"
 
 	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
 	/// 着地で立てないタイル（Web 版 game/game.js arrivalTileBlocked の「状態の無い」部分）
