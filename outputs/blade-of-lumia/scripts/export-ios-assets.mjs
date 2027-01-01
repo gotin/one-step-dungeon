@@ -11,6 +11,8 @@
 //                    徒歩で立てないタイル（shared/tiles.js FOOT_SOLID_TILES）・始めは閉じている
 //                    開閉タイル（statefulTileClosed に空の状態を渡した答え）・鍵扉・水。
 //                    Swift 側に集合を手で写さない（写すと片方だけ直して食い違う）。
+//   ⑤ combat.json … 戦いの数値（段7）。iPhone 版へ移し終えた敵（IOS_ENEMIES）の ENEMY_META・体当たりの
+//                    間合いと時間・無敵時間・勇者の始めの体力・剣のティアの攻撃力。Swift に数値を写さない。
 //   ③ sprites.json … 絵（SPRITES）とパレット（PAL）。フレームはパレット番号の格子を
 //                    1文字ずつ（0-9a-z＝36 色まで）並べた文字列にする。iPhone 版は起動時に
 //                    これから SKTexture を作る（画像にしない＝パレット違いを同じ格子に当てられる）。
@@ -27,6 +29,11 @@ import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
 import { SWORD_TIERS } from '../shared/items.js';
+import { ENEMY_META } from '../shared/enemies.js';
+import {
+	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
+	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
+} from '../game/constants.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GAME_DIR = resolve(HERE, '..');
@@ -35,6 +42,9 @@ const OUT_DIR = resolve(process.argv[2] ?? join(REPO_DIR, 'ios/BladeOfLumia/Gene
 
 // 検証専用の層（テストの試し場）は遊ぶ人に見せない＝iPhone 版へ持っていかない
 const SKIP_LAYERS = new Set(['test_mechanics']);
+
+// iPhone 版へ動きを移し終えた敵。ここに無い敵は iPhone 版では出ない（絵だけ置くと動かない的になる）
+const IOS_ENEMIES = [TILE.PATROL];
 
 const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
 for (const k of SKIP_LAYERS) delete map.layers[k];
@@ -107,6 +117,9 @@ usedPals.add('hero');
 // 構えた剣の色＝剣のティアのパレット（game/combat.js drawSwordHeld の `tier.pal ?? 'sword'`）
 usedPals.add('sword');
 for (const t of SWORD_TIERS) usedPals.add(t.pal);
+// 敵と HUD のハート（段7）
+for (const t of IOS_ENEMIES) part(ENEMY_META[t].sprite, ENEMY_META[t].pal);
+for (const h of ['heart', 'heartHalf', 'heartEmpty']) part(h, h);
 
 // ── ③ 絵とパレット ────────────────────────────────────────────
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -157,5 +170,34 @@ const rules = {
 	bush: TILE.BUSH,
 };
 console.log(write('rules.json', rules));
+// ── ⑤ 戦いの数値 ──────────────────────────────────────────────
+const enemies = {};
+for (const t of IOS_ENEMIES) {
+	const m = ENEMY_META[t];
+	// iPhone 版が知っている攻撃は体当たり（charge）だけ＝他の攻撃の敵を足したら気づけるように止める
+	if (m.attack?.type !== 'charge' || m.attacks) throw new Error(`iPhone 版が知らない攻撃: ${t}`);
+	enemies[t] = {
+		name: m.name, hp: m.hp, atk: m.atk, def: m.def, speed: m.speed, sprite: m.sprite, pal: m.pal,
+		roam: m.roam ?? null,
+		slam: {
+			range: m.attack.range ?? SLAM_RANGE,
+			windupMs: m.attack.windupMs ?? SLAM_WINDUP_MS,
+			cooldownMs: m.attack.cooldown ?? SLAM_COOLDOWN_MS,
+			freezeMs: m.attack.freezeMs ?? m.attackFreezeMs ?? MELEE_FREEZE_MS,
+		},
+	};
+}
+console.log(write('combat.json', {
+	version: 1,
+	tickMs: TICK_MS,
+	invincibleMs: INVINCIBLE_MS,
+	hpPerHeart: HP_PER_HEART,
+	// 始めの体力＝ハート3つ（game/game.js の player の初期値 hp: 6。export されていない∴ spec で突き合わせる）
+	heroMaxHp: 3 * HP_PER_HEART,
+	swordReach: SWORD_REACH,
+	swordAtk: SWORD_TIERS.map((t) => t.atk),
+	respawnMoves: RESPAWN_MOVES,
+	enemies,
+}));
 console.log(write('sprites.json', { version: 1, palettes, sprites }));
 console.log(`画面 ${Object.keys(stages).length}・見た目 ${looks.length} 種・絵 ${Object.keys(sprites).length} 枚・パレット ${Object.keys(palettes).length} 種`);

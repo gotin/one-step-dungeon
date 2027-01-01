@@ -16,6 +16,10 @@ struct MapFile: Decodable {
 		let bgTiles: [String: String]?
 		/// 切った茂みが、画面を出ると戻る部屋（Web 版 stage.regrowBushes・キュー95）
 		var regrowBushes: Bool? = nil
+		/// 敵の動きの指定（段7・Web 版 shared/enemy-alert.js）：部屋まるごと追う／この配置は追う／持ち場を動かない
+		var enemiesAlert: Bool? = nil
+		var enemyChase: [String: Bool]? = nil
+		var enemyHold: [String: Bool]? = nil
 	}
 	struct Layer: Decodable {
 		let stages: [String: Stage]
@@ -56,6 +60,23 @@ enum Dir: String, CaseIterable {
 		case .left: return (-1, 0)
 		case .right: return (1, 0)
 		}
+	}
+}
+
+/// 半マス単位の位置（1×1 セルの体の左上）
+struct HalfPos: Equatable {
+	var x2: Int
+	var y2: Int
+
+	/// 1×1 の体どうしの重なりの面積（半マス四方＝1。0 なら重なっていない）
+	func overlap(_ o: HalfPos) -> Int {
+		max(0, 2 - abs(x2 - o.x2)) * max(0, 2 - abs(y2 - o.y2))
+	}
+
+	/// here からここへ動くと body との重なりが残る・増えるか（Web 版 passable.js の next >= cur）
+	func deepens(from here: HalfPos, over body: HalfPos) -> Bool {
+		let next = overlap(body)
+		return next > 0 && next >= here.overlap(body)
 	}
 }
 
@@ -105,12 +126,15 @@ struct Walker {
 		return true
 	}
 
-	/// 1歩（半マス）。向きは進めなくても変わる（Web 版 movePlayer と同じ）。進めたら true
+	/// 1歩（半マス）。向きは進めなくても変わる（Web 版 movePlayer と同じ）。進めたら true。
+	/// enemies＝敵の位置。重なる所へは進めない（すでに重なっていれば、重なりが減る動きだけ通す）
 	@discardableResult
-	mutating func step(_ d: Dir) -> Bool {
+	mutating func step(_ d: Dir, enemies: [HalfPos] = []) -> Bool {
 		dir = d
 		let nx = x2 + d.delta.dx, ny = y2 + d.delta.dy
 		guard canStand(x2: nx, y2: ny) else { return false }
+		let here = pos, next = HalfPos(x2: nx, y2: ny)
+		for e in enemies where next.deepens(from: here, over: e) { return false }
 		x2 = nx
 		y2 = ny
 		return true
@@ -125,6 +149,8 @@ struct Walker {
 		if x2 >= stage.cols * 2 { return .right }
 		return nil
 	}
+
+	var pos: HalfPos { HalfPos(x2: x2, y2: y2) }
 
 	/// セル単位の位置（描画用。半セルは .5）
 	var row: Double { Double(y2) / 2 }

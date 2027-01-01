@@ -1,4 +1,4 @@
-// 段3〜6：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切る。
+// 段3〜7：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切り、敵と戦う。
 // 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン。
 // 段6の勇者は始めから木の剣を持っている（剣を拾う・ティアが上がるのは道具を移す段）。
 // 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
@@ -48,6 +48,21 @@ final class GameScene: SKScene {
 	/// 木の剣のパレット（Web 版 SWORD_TIERS[0].pal）
 	private let swordPalette = "swordWood"
 
+	// MARK: 段7 敵と体力
+	private var combat: CombatRules?
+	private var field: EnemyField?
+	private var defeats = DefeatLog()
+	private var health: HeroHealth?
+	private var enemyNodes: [String: EnemyNode] = [:]
+	private var heartsNode: HeartsNode?
+	private var gameOverNode: GameOverNode?
+	/// 論理時刻（ミリ秒）＝Web 版の gameNow。敵が動く1刻みごとに tickMs 進む（画面を移る間・倒れた後は止まる）
+	private var gameMs = 0
+	private var lastTickAt: TimeInterval = 0
+	/// 被弾の点滅を始めた時刻（1.5 秒・150ms ごとに薄くなる＝Web 版 showPlayerBlink）
+	private var blinkFrom: TimeInterval = -.infinity
+	private let hurtHaptic = UIImpactFeedbackGenerator(style: .heavy)
+
 	private var stageId: String { "\(layerName)/\(stageKey)" }
 
 	override func didMove(to view: SKView) {
@@ -58,6 +73,7 @@ final class GameScene: SKScene {
 			cells = try CellsFile.load()
 			map = try Self.decode(MapFile.self, "map")
 			rules = try Self.decode(WalkRules.self, "rules")
+			combat = try Self.decode(CombatRules.self, "combat")
 		} catch {
 			showError(error.localizedDescription)
 			return
@@ -67,10 +83,12 @@ final class GameScene: SKScene {
 			stageKey = map.startPos.stage
 			walker = Walker(stage: stage, rules: rules, row: map.startPos.row, col: map.startPos.col)
 		}
+		if let combat { health = HeroHealth(maxHp: combat.heroMaxHp) }
 		swingHaptic.prepare()
 		#if DEBUG
 		applyDebugLaunchArguments()
 		#endif
+		enterField()
 		layout()
 	}
 
@@ -79,10 +97,12 @@ final class GameScene: SKScene {
 	///   -start 層/列,行/行/列   … 始める画面と位置（例 field/7,14/2/9）
 	///   -autoWalk 向き          … その向きを押しっぱなしにする（up/down/left/right）
 	///   -autoSwing 秒           … その間隔で剣を振り続ける（例 0.6）
+	///   -autoRetry 秒           … 倒れてからその秒数で「もう一度」を押す
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
 	private var lastAutoSwing: TimeInterval = 0
+	private var autoRetry: TimeInterval = 0
 
 	private func applyDebugLaunchArguments() {
 		let d = UserDefaults.standard
@@ -95,6 +115,7 @@ final class GameScene: SKScene {
 		}
 		autoWalk = d.string(forKey: "autoWalk").flatMap(Dir.init(rawValue:))
 		autoSwing = d.double(forKey: "autoSwing")
+		autoRetry = d.double(forKey: "autoRetry")
 	}
 	#endif
 
@@ -113,7 +134,7 @@ final class GameScene: SKScene {
 
 	/// 全部を並べ直す（起動・画面の大きさが変わった・操作の案を切り替えた）
 	private func layout() {
-		guard atlas != nil, size.height > 0 else { return }
+		guard let atlas, size.height > 0 else { return }
 		removeAllChildren()
 		touchOwners.removeAll()
 		guard let b = buildBoard() else { return }
@@ -166,6 +187,17 @@ final class GameScene: SKScene {
 		addChild(sb)
 		swordButton = sb
 		swordTouches.removeAll()
+
+		// 左の空きの上に体力（スティックは画面の上 15% を受け持たない＝指とぶつからない）
+		let hearts = HeartsNode(atlas: atlas)
+		hearts.position = CGPoint(x: leftW / 2, y: size.height - 34)
+		hearts.zPosition = 200
+		addChild(hearts)
+		heartsNode = hearts
+		updateHearts()
+
+		// 倒れた画面が出ているあいだに並べ直したら、出し直す
+		if gameOverNode != nil { showGameOver() }
 	}
 
 	/// 今の画面の盤面と勇者だけを作り直す（画面を移ったとき＝操作のノードと押している指はそのまま）
@@ -190,6 +222,14 @@ final class GameScene: SKScene {
 		fistSprite = nil
 		b.setAnimFrame(animFrame)
 		placeHero(animated: false)
+		enemyNodes = [:]
+		for e in field?.enemies ?? [] {
+			let n = EnemyNode(meta: e.meta, atlas: atlas, cell: cell)
+			n.setAnimFrame(animFrame)
+			n.place(e.pos, on: b, animated: false)
+			b.addChild(n)
+			enemyNodes[e.id] = n
+		}
 		return b
 	}
 
@@ -224,7 +264,12 @@ final class GameScene: SKScene {
 			animFrame = f
 			board?.setAnimFrame(f)
 			updateHeroTexture()
+			for n in enemyNodes.values { n.setAnimFrame(f) }
 		}
+		updateBlink()
+		guard gameOverNode == nil else { return }
+		tickWorld()
+		guard gameOverNode == nil else { return }
 		#if DEBUG
 		let held = control?.current ?? autoWalk
 		if autoSwing > 0, currentTime - lastAutoSwing >= autoSwing {
@@ -246,7 +291,7 @@ final class GameScene: SKScene {
 		guard !isTransitioning, !swordClock.posing(at: currentTime), var w = walker, let d = held else { return }
 		guard currentTime - lastStepAt >= stepSeconds else { return }
 		lastStepAt = currentTime
-		let moved = w.step(d)
+		let moved = w.step(d, enemies: field?.positions ?? [])
 		walker = w
 		placeHero(animated: moved)
 		if moved { checkStageTransition() }
@@ -274,23 +319,114 @@ final class GameScene: SKScene {
 				self.stageKey = next
 				self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: w.dir)
 				self.walker?.cleared = self.cutBushes[self.stageId] ?? []
+				if let combat = self.combat {
+					self.defeats.moved(to: self.stageId, isField: self.layerName == "field", respawnMoves: combat.respawnMoves)
+				}
+				self.enterField()
 				self.buildBoard()
 				self.isTransitioning = false
 			}
 		}
 	}
 
+	// MARK: - 敵と体力
+
+	/// 今の画面の敵を置く（入り直すたびに元の場所・元の体力から＝Web 版 enterStage）
+	private func enterField() {
+		guard let walker, let combat else { return }
+		field = EnemyField(stage: walker.stage, rules: combat, defeated: defeats.defeated(in: stageId))
+	}
+
+	/// 120ms ごとに世界を1刻み進める
+	private func tickWorld() {
+		guard !isTransitioning, let combat, let walker, now - lastTickAt >= Double(combat.tickMs) / 1000 else { return }
+		// 遅れが1刻みより大きい（起動・裏から戻った）ときは、まとめて進めずに今から数え直す
+		let tick = Double(combat.tickMs) / 1000
+		lastTickAt = now - lastTickAt < tick * 2 ? lastTickAt + tick : now
+		gameMs += combat.tickMs
+		for event in field?.tick(now: gameMs, hero: walker) ?? [] {
+			switch event {
+			case let .moved(id):
+				if let board, let e = field?.enemies.first(where: { $0.id == id }) {
+					enemyNodes[id]?.place(e.pos, on: board, animated: true)
+				}
+			case let .windupStarted(id):
+				if let e = field?.enemies.first(where: { $0.id == id }) {
+					enemyNodes[id]?.startWindup(seconds: Double(e.meta.slam.windupMs) / 1000)
+				}
+			case let .windupEnded(id):
+				enemyNodes[id]?.endWindup()
+			case let .hitHero(atk):
+				hurtHero(atk, combat)
+			}
+		}
+	}
+
+	private func hurtHero(_ atk: Int, _ combat: CombatRules) {
+		guard health?.takeDamage(atk, now: gameMs, invincibleMs: combat.invincibleMs) == true else { return }
+		hurtHaptic.impactOccurred()
+		blinkFrom = now
+		updateHearts()
+		if health?.isDead == true { showGameOver() }
+	}
+
+	private func updateBlink() {
+		let t = now - blinkFrom
+		let alpha: CGFloat = t < 1.5 && Int(t / 0.15) % 2 == 0 ? 0.2 : 1
+		if hero?.alpha != alpha { hero?.alpha = alpha }
+	}
+
+	private func updateHearts() {
+		guard let health, let combat else { return }
+		heartsNode?.show(health.hearts(hpPerHeart: combat.hpPerHeart))
+	}
+
+	private func showGameOver() {
+		gameOverNode?.removeFromParent()
+		let n = GameOverNode(size: size)
+		addChild(n)
+		gameOverNode = n
+		#if DEBUG
+		if autoRetry > 0 { n.run(.wait(forDuration: autoRetry)) { [weak self] in self?.retry() } }
+		#endif
+	}
+
+	/// もう一度＝体力を満タンにして、倒れた画面・倒れた場所からやり直す（Web 版 retryGame）
+	private func retry() {
+		guard let combat else { return }
+		gameOverNode?.removeFromParent()
+		gameOverNode = nil
+		health = HeroHealth(maxHp: combat.heroMaxHp)
+		blinkFrom = -.infinity
+		updateHearts()
+		enterField()
+		buildBoard()
+	}
+
+	/// 剣を敵に当てる。届く敵がいなければ false（＝茂みを切る番）
+	private func strikeEnemy(_ w: Walker, board: BoardNode) -> Bool {
+		guard let combat, let at = field?.enemies,
+			  let hit = field?.strike(by: w, atk: combat.swordAtk[0], reach: combat.swordReach, now: gameMs) else { return false }
+		if let e = at.first(where: { $0.id == hit.id }) { board.popDamage(hit.damage, at: e.pos) }
+		if hit.killed {
+			defeats.record(hit.id, in: stageId)
+			enemyNodes.removeValue(forKey: hit.id)?.removeFromParent()
+		}
+		return true
+	}
+
 	// MARK: - 剣
 
-	/// 剣を振る（Web 版 combat.js swordAttack の段6の範囲＝構え・剣の絵・振動・目の前の茂みを切る）
+	/// 剣を振る（Web 版 combat.js swordAttack の移した範囲＝構え・剣の絵・振動・敵に当てる・目の前の茂みを切る）
 	private func swing() {
-		guard !isTransitioning, let w = walker, let rules, let board, let atlas,
+		guard !isTransitioning, gameOverNode == nil, let w = walker, let rules, let board, let atlas,
 			  swordClock.trySwing(at: now) else { return }
 		swingHaptic.impactOccurred()
 		swingHaptic.prepare()
 		placeHero(animated: false)   // 攻撃ポーズの絵・歩きの途中なら今のセルへ置き直す
 		showSword(w, board: board, atlas: atlas)
 
+		if strikeEnemy(w, board: board) { return }   // 敵に届いたら茂みは切らない（Web 版と同じ順）
 		let f = Sword.frontCell(w)
 		if Sword.cut(stage: w.stage, rules: rules, cleared: w.cleared, r: f.r, c: f.c) == .cut {
 			let key = "\(f.r),\(f.c)"
@@ -356,6 +492,10 @@ final class GameScene: SKScene {
 	override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
 		for t in touches {
 			let p = t.location(in: self)
+			if let over = gameOverNode {
+				if over.retryHit(p) { retry(); return }
+				continue
+			}
 			if let btn = styleButton, btn.frame.insetBy(dx: -20, dy: -16).contains(p) {
 				style = style.other
 				UserDefaults.standard.set(style.rawValue, forKey: "controlStyle")
