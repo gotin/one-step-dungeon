@@ -325,11 +325,11 @@ final class GameScene: SKScene {
 		board.addChild(n)
 		swordSprite = n
 
-		// 下向きは拳（勇者の絵の行25〜26・列18〜19）を勇者の絵から切り出して剣の上に置く（絵は描き足さない）
+		// 下向きは前腕と拳（勇者の絵の列17〜21・行22〜26＝Web 版 DOWN_FIST）を勇者の絵から切り出して剣の上に置く
 		fistSprite?.removeFromParent()
 		fistSprite = nil
 		if w.dir == .down, let heroTex = hero?.texture {
-			let fx: CGFloat = 18 / 32, fy: CGFloat = 25 / 32, fs: CGFloat = 2 / 32
+			let fx: CGFloat = 17 / 32, fy: CGFloat = 22 / 32, fs: CGFloat = 5 / 32
 			// テクスチャの座標は左下が原点
 			let f = SKSpriteNode(texture: SKTexture(rect: CGRect(x: fx, y: 1 - fy - fs, width: fs, height: fs), in: heroTex))
 			f.size = CGSize(width: fs * board.cell, height: fs * board.cell)
