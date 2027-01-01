@@ -67,12 +67,12 @@ final class EnemyTests: XCTestCase {
 		var f = field(s)
 		let near = hero(s, 0, 1), away = hero(s, 0, 4)
 		XCTAssertEqual(tick(&f, near), [.windupStarted("0,0")], "触れただけでは痛くない")
-		for _ in 0..<(rules.enemies["E"]!.slam.windupMs / rules.tickMs - 1) { XCTAssertEqual(tick(&f, near), []) }
+		for _ in 0..<(rules.enemies["E"]!.slam!.windupMs / rules.tickMs - 1) { XCTAssertEqual(tick(&f, near), []) }
 		XCTAssertEqual(tick(&f, near), [.windupEnded("0,0"), .hitHero(atk: rules.enemies["E"]!.atk)])
 		// 次の予告は、解決から cooldownMs 経つまで出ない
 		let resolved = now
 		while !tick(&f, near).contains(.windupStarted("0,0")) { XCTAssertLessThan(now - resolved, 2000) }
-		XCTAssertGreaterThanOrEqual(now - resolved, rules.enemies["E"]!.slam.cooldownMs)
+		XCTAssertGreaterThanOrEqual(now - resolved, rules.enemies["E"]!.slam!.cooldownMs)
 		// 予告のあいだに離れる＝空振り
 		var events: [EnemyField.Event] = []
 		for _ in 0..<4 { events += tick(&f, away) }

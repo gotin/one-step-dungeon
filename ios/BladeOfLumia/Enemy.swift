@@ -1,9 +1,11 @@
 // 段7：敵の動きと戦いの決まり。描画から切り離す（XCTest で確かめられるように）。
-// 移した敵は巡回兵（タイル E）と追跡者（タイル C・段11）＝Web 版 game/enemy-ai.js enemyTick のうち、この2種が通る道だけを移した：
+// 移した敵は巡回兵（タイル E）・追跡者（タイル C・段11）・騎士（タイル F・段12）＝Web 版 game/enemy-ai.js enemyTick のうち、この3種が通る道だけを移した：
 //   ・追跡者は roam を持たない＝うろつかず、離れていても最初から追う。ほかは巡回兵と同じ体当たり（数値だけ違う）
 //   ・気づくまでは家（置かれた場所）の周りを歩く（enemyRoam）。気づいたら追う（enemyChase）
 //   ・体当たり＝予告（その場で止まって膨らむ）→ 予告が明けたときにまだ間合いの中なら当たる → 硬直 → 間隔
 //     ∴予告を見て離れれば避けられる。触れただけでは痛くない
+//   ・騎士は体当たりの代わりに槍を投げる＝縦か横に揃い（ずれ 1 マス未満）射程の中なら、間隔ごとに予告なしで投げる。
+//     投げても足は止まらない。飛んだ後の決まりは EnemyShot.swift
 //   ・勇者とも敵どうしとも重ならない
 // 時刻は論理時間（ミリ秒・120ms 刻み）＝Web 版の gameNow と同じ∴長さの丸まり方も同じになる。
 // 数値は combat.json（書き出し）から読む＝ここに写さない。
@@ -24,6 +26,14 @@ struct CombatRules: Decodable {
 		let cooldownMs: Int
 		let freezeMs: Int
 	}
+	/// 槍を投げる（段12）。speed＝飛ぶ速さ（1刻みに speed × 0.5 マス）
+	struct Spear: Decodable {
+		let range: Double
+		let cooldownMs: Int
+		let speed: Double
+		let sprite: String
+		let pal: String
+	}
 	/// 剣の段階（Web 版 SWORD_TIERS）。atk＝持ったときの勇者の攻撃力・bonus＝剣の分だけ（拾った知らせに出す）
 	struct SwordTier: Decodable {
 		let name: String
@@ -41,7 +51,9 @@ struct CombatRules: Decodable {
 		let sprite: String
 		let pal: String
 		let roam: Roam?
-		let slam: Slam
+		/// 攻撃はどちらか1つ（体当たり／槍）
+		let slam: Slam?
+		let spear: Spear?
 	}
 	let tickMs: Int
 	let invincibleMs: Int
@@ -71,7 +83,7 @@ struct Enemy {
 	var slamAt: Int?
 
 	fileprivate var accum = 0.0
-	fileprivate var lastSlam = 0
+	fileprivate var lastAttack = 0
 	fileprivate var freezeUntil = 0
 	fileprivate var noticeHoldUntil = 0
 	fileprivate var roamTarget: (r: Int, c: Int)?
@@ -80,7 +92,21 @@ struct Enemy {
 	/// 体当たりが届くか＝十字の間合い（Web 版 slamReachHit：主軸 range 以内・直交のずれ 0.8 以内）
 	func slamReaches(_ hero: HalfPos) -> Bool {
 		let dx = Double(abs(hero.x2 - pos.x2)) / 2, dy = Double(abs(hero.y2 - pos.y2)) / 2
-		return max(dx, dy) <= meta.slam.range && min(dx, dy) <= 0.8
+		guard let slam = meta.slam else { return false }
+		return max(dx, dy) <= slam.range && min(dx, dy) <= 0.8
+	}
+
+	/// 槍を投げる向き（届かない・縦にも横にも揃っていないなら nil）。両方揃うときは縦＝Web 版と同じ
+	func spearAim(_ hero: HalfPos) -> (dx: Int, dy: Int)? {
+		guard let spear = meta.spear else { return nil }
+		let dx = hero.x2 - pos.x2, dy = hero.y2 - pos.y2
+		guard hypot(Double(dx), Double(dy)) / 2 <= spear.range else { return nil }
+		// 体が重なっている（縦横とも 1 マス未満）ときは向きが決まらない＝投げない
+		switch (abs(dx) < 2, abs(dy) < 2) {
+		case (true, false): return (0, dy.signum())
+		case (false, true): return (dx.signum(), 0)
+		default: return nil
+		}
 	}
 }
 
@@ -92,6 +118,8 @@ struct EnemyField {
 		case windupEnded(String)
 		/// 体当たりが当たった（引く前の攻撃力）
 		case hitHero(atk: Int)
+		/// 槍を投げた（from＝投げた敵の位置）
+		case threwSpear(String, from: HalfPos, dx: Int, dy: Int)
 	}
 
 	/// 攻撃を受けてから見失うまでの猶予（Web 版 ROAM_HIT_HOLD_MS）
@@ -141,8 +169,8 @@ struct EnemyField {
 				events.append(.windupEnded(enemies[i].id))
 				if enemies[i].slamReaches(hero.pos) { events.append(.hitHero(atk: enemies[i].meta.atk)) }
 				// 間隔と硬直は解決した時刻から数える
-				enemies[i].lastSlam = now
-				enemies[i].freezeUntil = now + enemies[i].meta.slam.freezeMs
+				enemies[i].lastAttack = now
+				enemies[i].freezeUntil = now + (enemies[i].meta.slam?.freezeMs ?? 0)
 			}
 		}
 		// ② 気づいているか（止まっている間も見る）
@@ -152,12 +180,17 @@ struct EnemyField {
 		if !enemies[i].holdPost {
 			if roaming { roam(i, now: now, hero: hero) } else { chase(i, hero: hero) }
 		}
-		// ④ 間合いに入っていれば予告を始める
+		// ④ 間合いに入っていれば攻撃する（体当たりは予告から・槍はその場で投げる）
 		let e = enemies[i]
-		guard now - e.lastSlam >= e.meta.slam.cooldownMs, e.slamReaches(hero.pos) else { return }
-		face(i, dx: hero.x2 - e.pos.x2, dy: hero.y2 - e.pos.y2)
-		enemies[i].slamAt = now + e.meta.slam.windupMs
-		events.append(.windupStarted(e.id))
+		if let slam = e.meta.slam, now - e.lastAttack >= slam.cooldownMs, e.slamReaches(hero.pos) {
+			face(i, dx: hero.x2 - e.pos.x2, dy: hero.y2 - e.pos.y2)
+			enemies[i].slamAt = now + slam.windupMs
+			events.append(.windupStarted(e.id))
+		}
+		if let spear = e.meta.spear, now - e.lastAttack >= spear.cooldownMs, let aim = e.spearAim(hero.pos) {
+			enemies[i].lastAttack = now
+			events.append(.threwSpear(e.id, from: e.pos, dx: aim.dx, dy: aim.dy))
+		}
 	}
 
 	/// 戻り値＝さまよい中か（Web 版 updateRoamAwareness）

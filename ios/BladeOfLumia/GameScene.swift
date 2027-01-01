@@ -66,8 +66,14 @@ final class GameScene: SKScene {
 	private var defeats = DefeatLog()
 	private var health: HeroHealth?
 	private var enemyNodes: [String: EnemyNode] = [:]
+	/// 飛んでいる槍（段12）
+	private var shots = EnemyShots()
+	private var shotNodes: [Int: ShotNode] = [:]
 	private var heartsNode: HeartsNode?
 	private var gameOverNode: GameOverNode?
+	/// 槍の絵（投げた敵が倒れても飛び続けるので、槍ごとに覚える）
+	private var shotLooks: [Int: CombatRules.Spear] = [:]
+	private var shotWalls: Set<String> = []
 	/// 論理時刻（ミリ秒）＝Web 版の gameNow。敵が動く1刻みごとに tickMs 進む（画面を移る間・倒れた後は止まる）
 	private var gameMs = 0
 	private var lastTickAt: TimeInterval = 0
@@ -96,6 +102,7 @@ final class GameScene: SKScene {
 			walker = Walker(stage: stage, rules: rules, row: map.startPos.row, col: map.startPos.col)
 		}
 		if let combat { health = HeroHealth(maxHp: combat.heroMaxHp) }
+		shotWalls = Set(rules?.shotWalls ?? [])
 		swingHaptic.prepare()
 		#if DEBUG
 		applyDebugLaunchArguments()
@@ -268,6 +275,8 @@ final class GameScene: SKScene {
 		}
 		dropNodes = [:]
 		for d in drops.items { showDrop(d, on: b, atlas: atlas) }
+		// 飛んでいる槍は次の刻みに updateShot が作り直す
+		shotNodes = [:]
 		return b
 	}
 
@@ -458,6 +467,8 @@ final class GameScene: SKScene {
 	/// 今の画面の敵を置く（入り直すたびに元の場所・元の体力から＝Web 版 enterStage）
 	private func enterField() {
 		drops.clear()
+		shots.clear()
+		shotLooks = [:]
 		guard let walker, let combat else { return }
 		field = EnemyField(stage: walker.stage, rules: combat, defeated: defeats.defeated(in: stageId))
 	}
@@ -477,15 +488,41 @@ final class GameScene: SKScene {
 					enemyNodes[id]?.place(e.pos, on: board, animated: true)
 				}
 			case let .windupStarted(id):
-				if let e = field?.enemies.first(where: { $0.id == id }) {
-					enemyNodes[id]?.startWindup(seconds: Double(e.meta.slam.windupMs) / 1000)
+				if let slam = field?.enemies.first(where: { $0.id == id })?.meta.slam {
+					enemyNodes[id]?.startWindup(seconds: Double(slam.windupMs) / 1000)
 				}
 			case let .windupEnded(id):
 				enemyNodes[id]?.endWindup()
 			case let .hitHero(atk):
 				hurtHero(atk, combat)
+			case let .threwSpear(id, from, dx, dy):
+				guard let meta = field?.enemies.first(where: { $0.id == id })?.meta, let spear = meta.spear else { break }
+				let shot = shots.fire(from: from, dx: dx, dy: dy, speed: spear.speed, atk: meta.atk)
+				shotLooks[shot.id] = spear
+				updateShot(shot, seconds: tick)
 			}
 		}
+		// 槍は敵が動いた後に飛ぶ（Web 版 gameTick の順＝投げた刻みから進む）
+		for event in shots.tick(hero: walker, blockedBy: shotWalls) {
+			switch event {
+			case let .moved(shot):
+				updateShot(shot, seconds: tick)
+			case let .removed(shot):
+				// 隣で投げると、投げた刻みのうちに当たる＝すぐ消すと槍が1度も映らない∴当たった所まで飛ばしてから消す
+				if let board { shotNodes.removeValue(forKey: shot.id)?.vanish(at: shot, on: board, seconds: tick) }
+				shotLooks[shot.id] = nil
+			case let .hitHero(atk):
+				hurtHero(atk, combat)
+			}
+		}
+	}
+
+	private func updateShot(_ shot: EnemyShot, seconds: TimeInterval) {
+		guard let board, let atlas, let spear = shotLooks[shot.id] else { return }
+		if let n = shotNodes[shot.id] { return n.fly(to: shot, on: board, seconds: seconds) }
+		let n = ShotNode(shot, spear: spear, atlas: atlas, board: board)
+		board.addChild(n)
+		shotNodes[shot.id] = n
 	}
 
 	private func hurtHero(_ atk: Int, _ combat: CombatRules) {

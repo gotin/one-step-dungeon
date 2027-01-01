@@ -53,6 +53,30 @@ final class EnemyNode: SKSpriteNode {
 	}
 }
 
+/// 飛んでいる槍（段12）。絵は右向き＝飛ぶ向きへ回す。
+/// 大きさは Web 版（0.35 マス四方に縮めた絵）と同じ面積で、縦横比は元の絵（8×4）のまま
+final class ShotNode: SKSpriteNode {
+	init(_ s: EnemyShot, spear: CombatRules.Spear, atlas: SpriteAtlas, board: BoardNode) {
+		super.init(texture: atlas.texture(spear.sprite, palette: spear.pal), color: .clear,
+				   size: CGSize(width: board.cell * 0.5, height: board.cell * 0.25))
+		zRotation = atan2(CGFloat(-s.dy), CGFloat(s.dx))
+		position = board.center(r: s.y, c: s.x)
+		zPosition = 110   // 勇者（100）と構えた剣の上＝当たる瞬間が隠れない
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	/// 1刻みぶん進める（刻みの長さいっぱいに動かす＝止まって見えない）
+	func fly(to s: EnemyShot, on board: BoardNode, seconds: TimeInterval) {
+		run(.move(to: board.center(r: s.y, c: s.x), duration: seconds), withKey: "fly")
+	}
+
+	/// 当たった所まで飛んでから消える
+	func vanish(at s: EnemyShot, on board: BoardNode, seconds: TimeInterval) {
+		run(.sequence([.move(to: board.center(r: s.y, c: s.x), duration: seconds), .removeFromParent()]), withKey: "fly")
+	}
+}
+
 extension BoardNode {
 	/// 敵に入ったダメージの数字（Web 版 .enemy-dmg＝黄色・0.7 秒で上へ消える）
 	func popDamage(_ damage: Int, at p: HalfPos) {
