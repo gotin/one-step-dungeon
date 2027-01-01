@@ -1,0 +1,101 @@
+// 段4：歩く決まり。描画から切り離す（XCTest で確かめられるように）。
+// Web 版 game/passable.js の isPassable / tilePassable の「状態の無い」部分と同じ規則：
+//   ・キャラは 1×1 セル。居られる位置はセルの中央か半セルの位置だけ（1歩＝半マス＝MOVE_STEP 0.5）
+//   ・キャラが重なるセル（x が半端なら左右2列・y が半端なら上下2行）がすべて歩けるなら進める
+//   ・歩けないセル＝FOOT_SOLID_TILES・水（tiles でも bgTiles でも）・始めは閉じている開閉タイル・鍵扉
+// 状態（開いた門・切った茂み・押した石）と、はしご・羽衣は後の段で足す。
+
+import Foundation
+
+struct MapFile: Decodable {
+	struct Stage: Decodable {
+		let rows: Int
+		let cols: Int
+		let tiles: [[String]]
+		let bgTiles: [String: String]?
+	}
+	struct Layer: Decodable {
+		let stages: [String: Stage]
+	}
+	struct StartPos: Decodable {
+		let layer: String
+		let stage: String
+		let row: Int
+		let col: Int
+	}
+	let startPos: StartPos
+	let layers: [String: Layer]
+}
+
+struct WalkRules: Decodable {
+	let footSolid: [String]
+	let closedAtStart: [String]
+	let door: String
+	let water: String
+
+	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
+}
+
+enum Dir: String, CaseIterable {
+	case up, down, left, right
+
+	/// 半マス単位の (dx, dy)
+	var delta: (dx: Int, dy: Int) {
+		switch self {
+		case .up: return (0, -1)
+		case .down: return (0, 1)
+		case .left: return (-1, 0)
+		case .right: return (1, 0)
+		}
+	}
+}
+
+struct Walker {
+	/// 位置は半マス単位（x2 = 列 × 2）。セルの中央＝偶数・半セル＝奇数
+	var x2: Int
+	var y2: Int
+	var dir: Dir = .down
+	let stage: MapFile.Stage
+	private let blocked: Set<String>
+
+	init(stage: MapFile.Stage, rules: WalkRules, row: Int, col: Int) {
+		self.stage = stage
+		self.blocked = rules.blocked
+		x2 = col * 2
+		y2 = row * 2
+	}
+
+	/// セル (r, c) に立てるか（盤の外は「画面の端」＝段5で隣の画面へ移る。段4では立てない）
+	func cellWalkable(_ r: Int, _ c: Int) -> Bool {
+		guard r >= 0, r < stage.rows, c >= 0, c < stage.cols else { return false }
+		let t = stage.tiles[r][c]
+		if blocked.contains(t) { return false }
+		if stage.bgTiles?["\(r),\(c)"] == "~" { return false }
+		return true
+	}
+
+	/// 半マス単位の位置 (x2, y2) に体を置けるか＝重なるセルがすべて歩けるか
+	func canStand(x2: Int, y2: Int) -> Bool {
+		let c0 = Int(floor(Double(x2) / 2)), c1 = x2 % 2 == 0 ? c0 : c0 + 1
+		let r0 = Int(floor(Double(y2) / 2)), r1 = y2 % 2 == 0 ? r0 : r0 + 1
+		for r in r0...r1 {
+			for c in c0...c1 where !cellWalkable(r, c) { return false }
+		}
+		return true
+	}
+
+	/// 1歩（半マス）。向きは進めなくても変わる（Web 版 movePlayer と同じ）。進めたら true
+	@discardableResult
+	mutating func step(_ d: Dir) -> Bool {
+		dir = d
+		let nx = x2 + d.delta.dx, ny = y2 + d.delta.dy
+		guard canStand(x2: nx, y2: ny) else { return false }
+		x2 = nx
+		y2 = ny
+		return true
+	}
+
+	/// セル単位の位置（描画用。半セルは .5）
+	var row: Double { Double(y2) / 2 }
+	var col: Double { Double(x2) / 2 }
+}
