@@ -28,7 +28,7 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
-import { SWORD_TIERS } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK } from '../shared/items.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
@@ -168,6 +168,8 @@ const rules = {
 	arrivalWall: [TILE.SWITCH, TILE.SWITCH_RED, TILE.SWITCH_BLUE].sort(),
 	// 剣で切れる茂み（game/combat.js cutBush。怨念のもやは剣がすり抜ける＝入れない）
 	bush: TILE.BUSH,
+	// 床に落ちている剣（game/player.js handleTileEvent の ITEM_SWORD）
+	swordItem: TILE.ITEM_SWORD,
 };
 console.log(write('rules.json', rules));
 // ── ⑤ 戦いの数値 ──────────────────────────────────────────────
@@ -195,7 +197,8 @@ console.log(write('combat.json', {
 	// 始めの体力＝ハート3つ（game/game.js の player の初期値 hp: 6。export されていない∴ spec で突き合わせる）
 	heroMaxHp: 3 * HP_PER_HEART,
 	swordReach: SWORD_REACH,
-	swordAtk: SWORD_TIERS.map((t) => t.atk),
+	// 剣の段階。atk＝持ったときの勇者の攻撃力（game/player.js equipSwordTier の BASE_ATK + tier.atk）・bonus＝剣の分だけ
+	swords: SWORD_TIERS.map((t) => ({ name: t.name, atk: BASE_ATK + t.atk, bonus: t.atk, sprite: t.sprite, pal: t.pal })),
 	respawnMoves: RESPAWN_MOVES,
 	enemies,
 }));

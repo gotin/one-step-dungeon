@@ -1,6 +1,6 @@
 // 段3〜7：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切り、敵と戦う。
 // 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン。
-// 段6の勇者は始めから木の剣を持っている（剣を拾う・ティアが上がるのは道具を移す段）。
+// 剣は始めは持っていない＝開始の画面に落ちている木の剣を拾うと振れる（段9・FloorItems.swift）。
 // 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
 
 import SpriteKit
@@ -45,8 +45,13 @@ final class GameScene: SKScene {
 	private var now: TimeInterval = 0
 	/// 剣を振ったときの振動（段6の振動はこれ1つ）
 	private let swingHaptic = UIImpactFeedbackGenerator(style: .medium)
-	/// 木の剣のパレット（Web 版 SWORD_TIERS[0].pal）
-	private let swordPalette = "swordWood"
+
+	// MARK: 段9 床の物
+	private var heldSword = HeldSword()
+	/// 拾った床の物（画面 "層/列,行" → セル "行,列" の集合）。Web 版 ss.pickedKeys と同じく画面ごとに持つ
+	private var pickedItems: [String: Set<String>] = [:]
+	private var messageBar: MessageBar?
+	private let pickHaptic = UINotificationFeedbackGenerator()
 
 	// MARK: 段7 敵と体力
 	private var combat: CombatRules?
@@ -98,7 +103,8 @@ final class GameScene: SKScene {
 	///   -autoWalk 向き          … その向きを押しっぱなしにする（up/down/left/right）
 	///   -autoSwing 秒           … その間隔で剣を振り続ける（例 0.6）
 	///   -autoRetry 秒           … 倒れてからその秒数で「もう一度」を押す
-	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -autoWalk right -autoSwing 0.6
+	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
+	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
 	private var lastAutoSwing: TimeInterval = 0
@@ -116,6 +122,7 @@ final class GameScene: SKScene {
 		autoWalk = d.string(forKey: "autoWalk").flatMap(Dir.init(rawValue:))
 		autoSwing = d.double(forKey: "autoSwing")
 		autoRetry = d.double(forKey: "autoRetry")
+		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
 	}
 	#endif
 
@@ -187,6 +194,14 @@ final class GameScene: SKScene {
 		addChild(sb)
 		swordButton = sb
 		swordTouches.removeAll()
+		updateSwordButton()
+
+		// 知らせ（Web 版 #msg-bar）は盤面の下の端に重ねる
+		let bar = MessageBar(atlas: atlas)
+		bar.position = CGPoint(x: b.position.x + boardW / 2, y: b.position.y + 28)
+		bar.zPosition = 300
+		addChild(bar)
+		messageBar = bar
 
 		// 左の空きの上に体力（スティックは画面の上 15% を受け持たない＝指とぶつからない）
 		let hearts = HeartsNode(atlas: atlas)
@@ -207,7 +222,8 @@ final class GameScene: SKScene {
 		board?.removeFromParent()
 		// セルの大きさは整数の点にそろえる（端数で拡大するとセルの境目に下地がにじむ）
 		let cell = floor(min(size.height / CGFloat(stage.rows), size.width / CGFloat(stage.cols)))
-		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: cutBushes[stageId] ?? [])
+		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, 
+						  cleared: (cutBushes[stageId] ?? []).union(pickedItems[stageId] ?? []))
 		let boardW = cell * CGFloat(stage.cols)
 		b.position = CGPoint(x: floor((size.width - boardW) / 2), y: floor((size.height - cell * CGFloat(stage.rows)) / 2))
 		addChild(b)
@@ -294,7 +310,26 @@ final class GameScene: SKScene {
 		let moved = w.step(d, enemies: field?.positions ?? [])
 		walker = w
 		placeHero(animated: moved)
-		if moved { checkStageTransition() }
+		if moved {
+			pickUpFloorItem()
+			checkStageTransition()
+		}
+	}
+
+	// MARK: - 床の物を拾う
+
+	private func pickUpFloorItem() {
+		guard let walker, let rules, let combat,
+			  let item = FloorItems.sword(under: walker, rules: rules, picked: pickedItems[stageId] ?? []),
+			  combat.swords.indices.contains(item.tier) else { return }
+		pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
+		board?.removeObj(r: item.r, c: item.c)
+		let s = combat.swords[item.tier]
+		let equipped = heldSword.equip(item.tier)
+		pickHaptic.notificationOccurred(.success)
+		messageBar?.show(equipped ? "\(s.name)を手に入れた！（ATK+\(s.bonus)）" : "\(s.name)を拾った（今の剣の方が強い）",
+						 icon: (s.sprite, s.pal))
+		updateSwordButton()
 	}
 
 	// MARK: - 画面を移る
@@ -406,7 +441,7 @@ final class GameScene: SKScene {
 	/// 剣を敵に当てる。届く敵がいなければ false（＝茂みを切る番）
 	private func strikeEnemy(_ w: Walker, board: BoardNode) -> Bool {
 		guard let combat, let at = field?.enemies,
-			  let hit = field?.strike(by: w, atk: combat.swordAtk[0], reach: combat.swordReach, now: gameMs) else { return false }
+			  let hit = field?.strike(by: w, atk: combat.swords[heldSword.tier].atk, reach: combat.swordReach, now: gameMs) else { return false }
 		if let e = at.first(where: { $0.id == hit.id }) { board.popDamage(hit.damage, at: e.pos) }
 		if hit.killed {
 			defeats.record(hit.id, in: stageId)
@@ -419,8 +454,12 @@ final class GameScene: SKScene {
 
 	/// 剣を振る（Web 版 combat.js swordAttack の移した範囲＝構え・剣の絵・振動・敵に当てる・目の前の茂みを切る）
 	private func swing() {
-		guard !isTransitioning, gameOverNode == nil, let w = walker, let rules, let board, let atlas,
-			  swordClock.trySwing(at: now) else { return }
+		guard !isTransitioning, gameOverNode == nil, let w = walker, let rules, let board, let atlas else { return }
+		guard heldSword.isHeld else {
+			messageBar?.show("剣を持っていない！")
+			return
+		}
+		guard swordClock.trySwing(at: now) else { return }
 		swingHaptic.impactOccurred()
 		swingHaptic.prepare()
 		placeHero(animated: false)   // 攻撃ポーズの絵・歩きの途中なら今のセルへ置き直す
@@ -452,8 +491,8 @@ final class GameScene: SKScene {
 
 	private func showSword(_ w: Walker, board: BoardNode, atlas: SpriteAtlas) {
 		swordSprite?.removeFromParent()
-		guard let g = Self.swordGeo[w.dir],
-			  let tex = atlas.texture(g.spr, palette: swordPalette, flipX: g.flipX) else { return }
+		guard let g = Self.swordGeo[w.dir], let pal = combat?.swords[heldSword.tier].pal,
+			  let tex = atlas.texture(g.spr, palette: pal, flipX: g.flipX) else { return }
 		let n = SKSpriteNode(texture: tex)
 		n.size = CGSize(width: g.w * board.cell, height: g.h * board.cell)
 		n.position = board.point(r: CGFloat(w.row) + g.oy + g.h / 2, c: CGFloat(w.col) + g.ox + g.w / 2)
@@ -481,6 +520,11 @@ final class GameScene: SKScene {
 		let r = sb.frame.width / 2
 		// 指の当たりは見た目より少し広く取る（親指は的の縁を押しがち）
 		return hypot(p.x - sb.position.x, p.y - sb.position.y) <= r * 1.35
+	}
+
+	/// 剣が無いあいだはボタンを薄くする（押せば「剣を持っていない！」と出る）
+	private func updateSwordButton() {
+		swordButton?.alpha = heldSword.isHeld ? 1 : 0.4
 	}
 
 	private func highlightSwordButton() {

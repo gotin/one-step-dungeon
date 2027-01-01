@@ -143,7 +143,8 @@ final class EnemyTests: XCTestCase {
 		XCTAssertNil(f.strike(by: hero(s, 1, 2, .up), atk: 2, reach: rules.swordReach, now: now), "向いていない")
 		XCTAssertNil(f.strike(by: hero(s, 0, 0, .right), atk: 2, reach: rules.swordReach, now: now), "斜めの隣")
 		let right = hero(s, 1, 2, .right)
-		let hp = rules.enemies["E"]!.hp, atk = rules.swordAtk[0]
+		// 攻撃力 1＝何度も当てて「殴られたら気づく」を見る（木の剣 4 だと1振りで倒れる＝FloorItemsTests ⑤）
+		let hp = rules.enemies["E"]!.hp, atk = 1
 		var hits = 0
 		while let hit = f.strike(by: right, atk: atk, reach: rules.swordReach, now: now) {
 			hits += 1

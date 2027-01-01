@@ -23,6 +23,14 @@ struct CombatRules: Decodable {
 		let cooldownMs: Int
 		let freezeMs: Int
 	}
+	/// 剣の段階（Web 版 SWORD_TIERS）。atk＝持ったときの勇者の攻撃力・bonus＝剣の分だけ（拾った知らせに出す）
+	struct SwordTier: Decodable {
+		let name: String
+		let atk: Int
+		let bonus: Int
+		let sprite: String
+		let pal: String
+	}
 	struct Enemy: Decodable {
 		let name: String
 		let hp: Int
@@ -39,7 +47,7 @@ struct CombatRules: Decodable {
 	let hpPerHeart: Int
 	let heroMaxHp: Int
 	let swordReach: Double
-	let swordAtk: [Int]
+	let swords: [SwordTier]
 	let respawnMoves: Int
 	let enemies: [String: Enemy]
 }
