@@ -6,7 +6,7 @@
 //   ・勇者とも敵どうしとも重ならない
 // 時刻は論理時間（ミリ秒・120ms 刻み）＝Web 版の gameNow と同じ∴長さの丸まり方も同じになる。
 // 数値は combat.json（書き出し）から読む＝ここに写さない。
-// まだ移していない物：落とし物（ハート・ルピー）・音・盾・石を押す・ほかの敵。
+// まだ移していない物：音・盾・石を押す・ほかの敵。
 
 import Foundation
 
@@ -49,6 +49,7 @@ struct CombatRules: Decodable {
 	let swordReach: Double
 	let swords: [SwordTier]
 	let respawnMoves: Int
+	let drops: DropRules
 	let enemies: [String: Enemy]
 }
 
@@ -322,6 +323,13 @@ struct HeroHealth {
 		hp = max(0, hp - max(1, atk))
 		invincibleUntil = now + invincibleMs
 		return true
+	}
+
+	/// 体力を戻す（満タンまで）。増えたら true
+	mutating func heal(_ amount: Int) -> Bool {
+		let before = hp
+		hp = min(maxHp, hp + amount)
+		return hp > before
 	}
 
 	func hearts(hpPerHeart: Int) -> [Heart] {

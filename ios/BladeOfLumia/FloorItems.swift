@@ -1,4 +1,4 @@
-// 段9：床に落ちている物を拾う決まり（移したのは剣だけ）。描画から切り離す（XCTest で確かめられるように）。
+// 段9：床に落ちている物を拾う決まり（移したのは剣と、段10 のルピーだけ）。描画から切り離す（XCTest で確かめられるように）。
 // Web 版 game/player.js handleTileEvent の ITEM_SWORD・equipSwordTier と同じ：
 //   ・歩くたびに「今いるセル」を見る。セルの丸めは toTileIndex(v) = floor(v + 0.5)
 //     ∴下から近づくと1マスぶん重なったとき、上から近づくと半マス重なったときに拾う（Web 版と同じ非対称）
@@ -30,5 +30,13 @@ enum FloorItems {
 		let key = "\(r),\(c)"
 		guard w.stage.tiles[r][c] == rules.swordItem, !picked.contains(key) else { return nil }
 		return (r, c, w.stage.floorItems?[key]?.swordTier ?? 0)
+	}
+
+	/// 勇者が今いるセルに、まだ拾っていない床のルピーがあればそのセルと額面を返す（段10）
+	static func rupee(under w: Walker, rules: WalkRules, picked: Set<String>) -> (r: Int, c: Int, value: Int)? {
+		let r = Sword.tileIndex(w.y2), c = Sword.tileIndex(w.x2)
+		guard r >= 0, r < w.stage.rows, c >= 0, c < w.stage.cols, !picked.contains("\(r),\(c)"),
+			  let value = rules.rupeeItems[w.stage.tiles[r][c]] else { return nil }
+		return (r, c, value)
 	}
 }

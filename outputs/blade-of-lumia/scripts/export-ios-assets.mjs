@@ -28,11 +28,12 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
-import { SWORD_TIERS, BASE_ATK } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE } from '../shared/items.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
 	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
+	ENEMY_DROP_RATE, ENEMY_DROP_WEIGHTS, BUSH_DROP_RATES, FLOOR_DROP_LIFE_MS, DROP_OFFSETS,
 } from '../game/constants.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -120,6 +121,10 @@ for (const t of SWORD_TIERS) usedPals.add(t.pal);
 // 敵と HUD のハート（段7）
 for (const t of IOS_ENEMIES) part(ENEMY_META[t].sprite, ENEMY_META[t].pal);
 for (const h of ['heart', 'heartHalf', 'heartEmpty']) part(h, h);
+// 落とし物・財布・知らせの絵（段10）
+part('rupee', 'rupee');
+part('rupee', 'rupeeBlue');
+part('bush', 'bush');
 
 // ── ③ 絵とパレット ────────────────────────────────────────────
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
@@ -170,6 +175,8 @@ const rules = {
 	bush: TILE.BUSH,
 	// 床に落ちている剣（game/player.js handleTileEvent の ITEM_SWORD）
 	swordItem: TILE.ITEM_SWORD,
+	// 床のルピー → 額面（同 ITEM_RUPEE / ITEM_RUPEE_LARGE・段10）
+	rupeeItems: { [TILE.ITEM_RUPEE]: RUPEE_VALUE.rupee, [TILE.ITEM_RUPEE_LARGE]: RUPEE_VALUE.rupeeBlue },
 };
 console.log(write('rules.json', rules));
 // ── ⑤ 戦いの数値 ──────────────────────────────────────────────
@@ -200,6 +207,11 @@ console.log(write('combat.json', {
 	// 剣の段階。atk＝持ったときの勇者の攻撃力（game/player.js equipSwordTier の BASE_ATK + tier.atk）・bonus＝剣の分だけ
 	swords: SWORD_TIERS.map((t) => ({ name: t.name, atk: BASE_ATK + t.atk, bonus: t.atk, sprite: t.sprite, pal: t.pal })),
 	respawnMoves: RESPAWN_MOVES,
+	// 落とし物（段10）。矢と爆弾は、弓と爆弾を手に入れるまで Web 版でも出ない＝まだ書き出さない
+	drops: {
+		enemyRate: ENEMY_DROP_RATE, enemyWeights: ENEMY_DROP_WEIGHTS, bushRates: BUSH_DROP_RATES,
+		lifeMs: FLOOR_DROP_LIFE_MS, offsets: DROP_OFFSETS,
+	},
 	enemies,
 }));
 console.log(write('sprites.json', { version: 1, palettes, sprites }));

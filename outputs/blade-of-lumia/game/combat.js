@@ -12,6 +12,7 @@ import { SWORD_TIERS, ownsItem, hasSwordAura, spinLevelOf } from '../shared/item
 import {
 	MOVE_STEP, DIR_DELTA, SWORD_REACH, AURA_SWORD_REACH, SPIN_REACH, SPIN_REACH_WIDE, SWORD_COOLDOWN_MS, INVINCIBLE_MS,
 	ATTACK_POSE_MS, GOLD_GARB_SWORD_COOLDOWN_MS,
+	ENEMY_DROP_RATE, ENEMY_DROP_WEIGHTS, BUSH_DROP_RATES,
 } from './constants.js';
 import { enemyW, enemyH, enemyCenter } from './hitbox.js';
 import { findSwordTarget, findSpinTargets } from './sword-reach.js';
@@ -378,7 +379,7 @@ export function createCombat(deps) {
 		refundLeech(e, meta);
 		evaluateConditions();
 		// ── 雑魚ドロップ（矢/爆弾/ハート/ルピー）────────────────
-		if (Math.random() < 0.35) {
+		if (Math.random() < ENEMY_DROP_RATE) {
 			const player = getPlayer();
 			const maxB = player.maxBombs ?? 8;
 			const maxA = player.maxArrows ?? 8;
@@ -395,8 +396,8 @@ export function createCombat(deps) {
 			// `subItems.bow` に載る∴弓入手前に渡すと弓が撃てるようになる）。
 			const wArrow = !ownsItem(player, 'bow') ? 0
 				: arrowCount >= maxA ? 0 : arrowCount < maxA / 2 ? 4 : 2;
-			const wHeart  = 2;
-			const wRupee  = 2;
+			const wHeart  = ENEMY_DROP_WEIGHTS.heart;
+			const wRupee  = ENEMY_DROP_WEIGHTS.rupee;
 			const total = wBomb + wArrow + wHeart + wRupee;
 			let r = Math.random() * total;
 			const dr = Math.round(toTileRow(e.y));
@@ -957,12 +958,12 @@ export function createCombat(deps) {
 		ss.cutBushes.add(posKey);
 		playSound('slash');
 		const rand = Math.random();
-		if (rand < 0.12) {
+		if (rand < BUSH_DROP_RATES.heart) {
 			player.hp = Math.min(player.maxHp, player.hp + 1);
 			updateHud();
 			spawnDropEffect(tr, tc, 'heart', '#ff4040', '❤');
 			pulse('{{bush}} {{heart}} HP+1');
-		} else if (rand < 0.16) {
+		} else if (rand < BUSH_DROP_RATES.heart + BUSH_DROP_RATES.rupee) {
 			player.rupees += 1;
 			updateHud();
 			spawnDropEffect(tr, tc, 'rupee', '#20c040', '◆');

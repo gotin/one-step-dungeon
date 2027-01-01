@@ -177,3 +177,12 @@ export const ENEMY_SINK_MS = 600;
 // ── Phase 9-5b: 雑魚リスポーン ────────────────────────────────
 // 雑魚（isBoss=false・E/C/F）が復活するまでに必要なステージ移動回数。
 export const RESPAWN_MOVES = 8;
+
+// ── 落とし物（Phase 9-5c・キュー120 段10 で combat.js / game.js から移した＝値は同じ）──
+// iPhone 版へ書き出す（scripts/export-ios-assets.mjs）ので、数はここだけに置く。
+export const ENEMY_DROP_RATE     = 0.35;   // 雑魚を倒したときに何か落ちる確率
+export const ENEMY_DROP_WEIGHTS  = { heart: 2, rupee: 2 };   // 矢・爆弾の重みは持ち物で変わる＝combat.js
+export const BUSH_DROP_RATES     = { heart: 0.12, rupee: 0.04 };   // 茂みを切ったとき（その場で手に入る）
+export const FLOOR_DROP_LIFE_MS  = 5000;   // 落ちてから消えるまで（ゲームの時間）
+// 落ちる場所がふさがっているときにずらす順（[行, 列]）
+export const DROP_OFFSETS = [[0,0],[0,1],[1,0],[0,-1],[-1,0],[1,1],[-1,-1],[1,-1],[-1,1]];
