@@ -62,7 +62,8 @@ final class BoardNode: SKNode {
 	let rows: Int
 	let cols: Int
 	let cell: CGFloat
-	/// 2 コマの絵（木・人）を 400ms ごとに切り替える（shared/sprites.js の startAnimLoop と同じ間隔）
+	/// 2 コマの絵（木・人）。コマはシーンの時計（GameScene.animFrame）が setAnimFrame で送る
+	/// ＝勇者と同じ1つの時計で回す（Web 版 shared/sprites.js startAnimLoop は盤面も勇者も1つの animFrame）
 	private var animated: [(node: SKSpriteNode, part: CellsFile.Part)] = []
 	private weak var atlas: SpriteAtlas?
 	/// セル（"行,列"）ごとの物の絵（段6：切った茂みを消す）
@@ -80,15 +81,13 @@ final class BoardNode: SKNode {
 				draw(looks[stage.cells[r][c]], r: r, c: c, atlas: atlas, skipObj: cleared.contains("\(r),\(c)"))
 			}
 		}
-		if !animated.isEmpty {
-			var frame = 0
-			run(.repeatForever(.sequence([.wait(forDuration: 0.4), .run { [weak self] in
-				guard let self, let atlas = self.atlas else { return }
-				frame = (frame + 1) % 12
-				for (node, p) in self.animated {
-					node.texture = atlas.texture(p.sprite, palette: p.palette, frame: frame, flipX: p.flipX)
-				}
-			}])))
+	}
+
+	/// 動く絵のコマを揃える（0〜11 で回る時計の値＝絵のコマ数で割った余りを描く）
+	func setAnimFrame(_ frame: Int) {
+		guard let atlas else { return }
+		for (node, p) in animated {
+			node.texture = atlas.texture(p.sprite, palette: p.palette, frame: frame, flipX: p.flipX)
 		}
 	}
 

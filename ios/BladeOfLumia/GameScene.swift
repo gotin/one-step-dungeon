@@ -27,7 +27,10 @@ final class GameScene: SKScene {
 	/// 1歩（半マス）にかかる時間＝Web 版の TICK_MS 120ms
 	private let stepSeconds: TimeInterval = 0.12
 	private var lastStepAt: TimeInterval = 0
-	private var stepCount = 0
+	/// 動く絵の時計（Web 版 startAnimLoop＝400ms ごとに 0〜11 を回す）。勇者も盤面もこの1つで回す
+	///   ＝止まっていても勇者は2コマで動く（段4では1歩ごとにコマを替えていた＝移植もれ・2027-01-01 ユーザー指摘）
+	private static let animSeconds: TimeInterval = 0.4
+	private var animFrame = 0
 
 	// MARK: 段6 剣
 	private var swordClock = SwordClock()
@@ -182,17 +185,24 @@ final class GameScene: SKScene {
 		b.addChild(h)
 		hero = h
 		swordSprite = nil
+		b.setAnimFrame(animFrame)
 		placeHero(animated: false)
 		return b
 	}
 
-	private func placeHero(animated: Bool) {
-		guard let hero, let board, let walker, let atlas else { return }
+	/// 勇者の絵だけを今の向き・構え・時計のコマで描き直す（位置は触らない＝歩きの途中でも呼べる）
+	private func updateHeroTexture() {
+		guard let hero, let walker, let atlas else { return }
 		// 左向きは右向きの絵を左右反転して描く（Web 版 shared/sprites-player.js：heroL は heroR と同じデータ＝描画時に flipX）
 		let name = ["up": "heroU", "down": "heroD", "left": "heroR", "right": "heroR"][walker.dir.rawValue]!
-		// 構えている間は攻撃ポーズの絵（Web 版 heroDAtk・heroUAtk・heroRAtk／左は右の反転）
+		// 構えている間は攻撃ポーズの絵（Web 版 game.js getHeroSpriteName の heroDAtk・heroUAtk・heroRAtk＝1コマ）
 		let posing = swordClock.posing(at: now)
-		hero.texture = atlas.texture(posing ? name + "Atk" : name, palette: "hero", frame: posing ? 0 : stepCount % 2, flipX: walker.dir == .left)
+		hero.texture = atlas.texture(posing ? name + "Atk" : name, palette: "hero", frame: animFrame, flipX: walker.dir == .left)
+	}
+
+	private func placeHero(animated: Bool) {
+		guard let hero, let board, let walker else { return }
+		updateHeroTexture()
 		let p = board.center(r: CGFloat(walker.row), c: CGFloat(walker.col))
 		hero.removeAction(forKey: "walk")
 		if animated {
@@ -206,6 +216,12 @@ final class GameScene: SKScene {
 
 	override func update(_ currentTime: TimeInterval) {
 		now = currentTime
+		let f = Int(currentTime / Self.animSeconds) % 12
+		if f != animFrame {
+			animFrame = f
+			board?.setAnimFrame(f)
+			updateHeroTexture()
+		}
 		#if DEBUG
 		let held = control?.current ?? autoWalk
 		if autoSwing > 0, currentTime - lastAutoSwing >= autoSwing {
@@ -226,7 +242,6 @@ final class GameScene: SKScene {
 		guard currentTime - lastStepAt >= stepSeconds else { return }
 		lastStepAt = currentTime
 		let moved = w.step(d)
-		if moved { stepCount += 1 }
 		walker = w
 		placeHero(animated: moved)
 		if moved { checkStageTransition() }
