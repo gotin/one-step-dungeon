@@ -36,7 +36,7 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
-import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX, BOOMERANG_TIERS } from '../shared/items.js';
 import { ENEMY_META, PROJECTILE_SPRITE } from '../shared/enemies.js';
 import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
@@ -46,7 +46,7 @@ import { buildExitRegistry, resolveExit, layerEntranceStages } from '../shared/e
 import { UI_ICON, iconInk, rewardIconKey, tierIconSpec } from '../shared/ui-icons.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
-	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
+	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES, BOOMERANG_STUN_MS,
 	ENEMY_DROP_RATE, ENEMY_DROP_WEIGHTS, BUSH_DROP_RATES, FLOOR_DROP_LIFE_MS, DROP_OFFSETS, STONE_PUSH_COOLDOWN_MS,
 } from '../game/constants.js';
 
@@ -200,8 +200,8 @@ const armorTiers = ARMOR_TIERS.map((t, i) => ({ name: t.name, def: BASE_DEF + t.
 for (const s of ['shield', 'shieldSide', 'shieldBack']) for (const t of SHIELD_TIERS) part(s, t.pal);
 part('chest', 'chest');
 // 中身 → iPhone 版の種類と値。null＝iPhone 版にまだ無い物
-// iPhone 版で使える道具（段17＝回復薬・段23＝爆弾）。ほかの道具は、使い方を移した段でここに足す
-const IOS_TOOLS = ['healPotion', 'bigHealPotion', 'bomb'];
+// iPhone 版で使える道具（段17＝回復薬・段23＝爆弾・段24＝ブーメラン）。ほかの道具は、使い方を移した段でここに足す
+const IOS_TOOLS = ['healPotion', 'bigHealPotion', 'bomb', 'boomerang'];
 // 爆弾を持てる数の始めと、爆弾袋1つで増える数（game/game.js の maxBombs・game/player.js giveSubItem の bombBag。
 // export されていない∴ spec で突き合わせる）
 const BOMB_MAX = 8, BOMB_BAG_ADDS = 8;
@@ -210,6 +210,8 @@ function chestReward(content) {
 	if (type === 'rupee') return ['rupee', content.value];
 	if (type === 'heartContainer' || item === 'heartContainer') return ['heart', 0];
 	if (item === 'heartPiece') return ['heartPiece', 0];
+	// 木・銀・星の段階（shared/items.js BOOMERANG_TIERS）。段階の書いていない物は木
+	if (item === 'boomerang' || type === 'boomerang') return ['boomerang', content.boomerangTier ?? 0];
 	if (IOS_TOOLS.includes(item)) return ['tool', content.count ?? 1];
 	if (item === 'bombBag') return ['bombBag', BOMB_BAG_ADDS];
 	if (item === 'swiftBoots') return ['boots', 0];
@@ -489,8 +491,13 @@ console.log(write('combat.json', {
 	tools: Object.fromEntries(IOS_TOOLS.map((id) => {
 		const { name, type, healAmount, defaultStack, sprite, pal } = ITEM_META[id];
 		const [s, p] = part(sprite, pal);
-		return [id, { name, heal: healAmount ?? 0, max: id === 'bomb' ? BOMB_MAX : ITEM_STACK_MAX[id], first: defaultStack ?? 1, placed: type === 'placeable', sprite: s, pal: p }];
+		return [id, { name, heal: healAmount ?? 0, max: id === 'bomb' ? BOMB_MAX : ITEM_STACK_MAX[id] ?? 1, first: defaultStack ?? 1, placed: type === 'placeable', sprite: s, pal: p }];
 	})),
+	// ブーメランの段階と、当たった敵の気絶の長さ（段24）
+	boomerang: {
+		stunMs: BOOMERANG_STUN_MS,
+		tiers: BOOMERANG_TIERS.map(({ name, atk, speed, maxRange, pal }) => ({ name, atk, speed, range: maxRange, pal: part('boomerang', pal)[1] })),
+	},
 	// 爆弾（段23）。fuseMs＝置いてから爆発するまで（game/projectile.js placeBomb。export されていない∴ spec で突き合わせる）
 	bomb: { fuseMs: 2000, radius: ITEM_META.bomb.aoeRadius, damage: ITEM_META.bomb.damage },
 	respawnMoves: RESPAWN_MOVES,

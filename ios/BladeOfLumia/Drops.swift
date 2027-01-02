@@ -88,7 +88,11 @@ struct FloorDrops {
 
 	/// 勇者が今いるセルの落とし物を拾う（1歩で1つ）
 	mutating func pick(under w: Walker) -> Drop? {
-		let r = Sword.tileIndex(w.y2), c = Sword.tileIndex(w.x2)
+		pick(r: Sword.tileIndex(w.y2), c: Sword.tileIndex(w.x2))
+	}
+
+	/// そのセルの落とし物を取る（ブーメランが通ったときもここ）
+	mutating func pick(r: Int, c: Int) -> Drop? {
 		guard let i = items.firstIndex(where: { $0.r == r && $0.c == c }) else { return nil }
 		return items.remove(at: i)
 	}

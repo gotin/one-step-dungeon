@@ -13,12 +13,12 @@ import Foundation
 
 struct ChestsFile: Decodable {
 	enum Kind: String, Decodable {
-		case rupee, heart, heartPiece, armor, shield, boots, tool, bombBag, other
+		case rupee, heart, heartPiece, armor, shield, boots, tool, bombBag, boomerang, other
 	}
 	struct Chest: Decodable {
 		let kind: Kind
 		let name: String
-		/// ルピーの額・防具と盾の段階・道具の数・爆弾袋で増える数（ほかは 0）
+		/// ルピーの額・防具と盾とブーメランの段階・道具の数・爆弾袋で増える数（ほかは 0）
 		let value: Int
 		/// 取った物の絵（知らせの頭に出す）
 		let sprite: String
