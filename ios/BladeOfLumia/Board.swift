@@ -32,8 +32,10 @@ struct CellsFile: Decodable {
 		let stateful: Int
 		/// 物の絵で回すコマの並び。無ければ全コマ・1つなら静止（状態で絵が決まる物＝書き出しが決める）
 		let objFrames: [Int]?
-		/// 開いた扉の絵（鍵扉だけ・段19）
+		/// 開いた扉の絵（鍵扉・段19）・干上がった水門に残る枠（段21）
 		let openObj: Part?
+		/// 門が開いている間の平色（閉じている間と違うときだけ・段21）
+		let openBase: String?
 	}
 	struct Stage: Decodable {
 		let rows: Int
@@ -75,8 +77,11 @@ final class BoardNode: SKNode {
 	/// 始めは描かなかった物の絵（段16：条件がそろうと現れる宝箱・入口）
 	private var skipped: [String: (part: CellsFile.Part, frames: [Int]?, z: CGFloat)] = [:]
 
-	/// 扉のセル → 開いた絵
+	/// 扉・水門のセル → 開いた絵
 	private var openParts: [String: CellsFile.Part] = [:]
+	/// 門の平色（閉じている間・開いている間）と、開いた水門の枠
+	private var gateBases: [String: (node: SKSpriteNode, closed: SKColor, open: SKColor)] = [:]
+	private var gateFrames: [String: SKSpriteNode] = [:]
 
 	/// opened＝開いた扉のセル。cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
 	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = [], opened: Set<String> = []) {
@@ -137,7 +142,24 @@ final class BoardNode: SKNode {
 		n.run(.sequence([.fadeOut(withDuration: 0.5), .removeFromParent()]))
 	}
 
-	/// 描かずにおいた物の絵を出す（全滅で現れた宝箱・入口）
+	/// スイッチの絵（2コマ＝切／入）
+	func setSwitch(r: Int, c: Int, lit: Bool, part: (sprite: String, palette: String)) {
+		objNodes["\(r),\(c)"]?.texture = atlas?.texture(part.sprite, palette: part.palette, frame: lit ? 1 : 0)
+	}
+
+	/// 門を開け閉めする＝開いている間は格子・水を描かない（枠の絵がある水門は枠だけ残す）
+	func setGate(r: Int, c: Int, open: Bool) {
+		let key = "\(r),\(c)"
+		guard let n = objNodes[key] else { return }
+		n.isHidden = open
+		if let b = gateBases[key] { b.node.color = open ? b.open : b.closed }
+		if open, gateFrames[key] == nil, let p = openParts[key], let atlas {
+			gateFrames[key] = addSprite(p, frames: [0], at: n.position, z: n.zPosition, atlas: atlas)
+		}
+		gateFrames[key]?.isHidden = !open
+	}
+
+	/// 描かずにおいた物の絵を出す（条件がそろって現れた宝箱・入口）
 	func revealObj(r: Int, c: Int) {
 		guard let atlas, let s = skipped.removeValue(forKey: "\(r),\(c)") else { return }
 		objNodes["\(r),\(c)"] = addSprite(s.part, frames: s.frames, at: center(r: CGFloat(r), c: CGFloat(c)), z: s.z, atlas: atlas)
@@ -160,12 +182,14 @@ final class BoardNode: SKNode {
 	private func draw(_ look: CellsFile.Look, r: Int, c: Int, atlas: SpriteAtlas, skipObj: Bool) {
 		let pos = center(r: CGFloat(r), c: CGFloat(c))
 		var z: CGFloat = 0
-		func rect(_ color: String?) {
+		@discardableResult
+		func rect(_ color: String?) -> SKSpriteNode {
 			let n = SKSpriteNode(color: .css(color), size: CGSize(width: cell, height: cell))
 			n.position = pos
 			n.zPosition = z
 			z += 1
 			addChild(n)
+			return n
 		}
 		@discardableResult
 		func sprite(_ p: CellsFile.Part, frames: [Int]? = nil) -> SKSpriteNode? {
@@ -177,7 +201,8 @@ final class BoardNode: SKNode {
 			for p in conn.sprs { sprite(p) }
 		}
 
-		rect(look.base)
+		let base = rect(look.base)
+		if let o = look.openBase { gateBases["\(r),\(c)"] = (base, .css(look.base), .css(o)) }
 		if let gc = look.groundConnect { connect(gc) } else if let g = look.ground { sprite(g) }
 		if let oc = look.objConnect { connect(oc) }
 		if let o = look.obj {

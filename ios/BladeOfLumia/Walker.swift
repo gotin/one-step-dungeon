@@ -4,7 +4,7 @@
 //   ・キャラが重なるセル（x が半端なら左右2列・y が半端なら上下2行）がすべて歩けるなら進める
 //   ・歩けないセル＝FOOT_SOLID_TILES・水（tiles でも bgTiles でも）・始めは閉じている開閉タイル・鍵扉
 //   ・盤の外のセルは「画面の端」＝歩ける（Web 版 isPassable と同じ）。出た後の行き先は StageTravel が決める
-// 状態のうち切った茂み（cleared）は段6、開いた鍵扉は段19で足した。開いた門・押した石と、はしご・羽衣は後の段で足す。
+// 状態のうち切った茂み（cleared）は段6、開いた鍵扉は段19、開いた門は段21で足した。押した石と、はしご・羽衣は後の段で足す。
 
 import Foundation
 
@@ -22,6 +22,12 @@ struct MapFile: Decodable {
 		var enemyHold: [String: Bool]? = nil
 		/// 床に落ちている物の指定（"行,列" → 段階など。段9 は剣だけ読む）
 		var floorItems: [String: FloorItem]? = nil
+		/// スイッチと門のつながり（段21）
+		var links: [Link]? = nil
+	}
+	struct Link: Decodable {
+		let switchId: String
+		let gateId: String
 	}
 	struct FloorItem: Decodable {
 		let swordTier: Int?
@@ -59,6 +65,8 @@ struct WalkRules: Decodable {
 	var compassItem: String = "n"
 	/// 床の鍵（段19）
 	var keyItem: String = "K"
+	/// スイッチ類と門（段21）
+	var switches = SwitchTiles(button: "S", lever: "Y", gate: "T", tide: "=", red: "[", blue: "]", gateRed: "(", gateBlue: ")")
 	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
 	var shotWalls: [String] = []
 	/// 飛ぶ敵が越えるタイル（段15）＝水・溶岩・空
@@ -118,7 +126,7 @@ struct Walker {
 	let stage: MapFile.Stage
 	private let blocked: Set<String>
 	private let airOver: Set<String>
-	/// 切った茂み・開いた扉のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors）
+	/// 切った茂み・開いた扉・開いた門のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors・ss.openGates）
 	var cleared: Set<String> = []
 
 	init(stage: MapFile.Stage, rules: WalkRules, row: Int, col: Int) {

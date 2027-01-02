@@ -21,7 +21,7 @@ struct StageTravel {
 
 	let layer: MapFile.Layer
 	let rules: WalkRules
-	/// 画面 "列,行" → 今は開いているセル（切った茂み・開いた扉）＝着地できる
+	/// 画面 "列,行" → 今は開いているセル（切った茂み・開いた扉・開いた門）＝着地できる
 	var open: (String) -> Set<String> = { _ in [] }
 
 	/// 画面 key の上で walker が画面の外へ出ているなら、移り先か戻し先を返す。出ていなければ nil

@@ -31,7 +31,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeCell, cellGlanceColor } from '../shared/cell-appearance.js';
+import { describeCell, cellGlanceColor, cellBaseColor } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
@@ -101,12 +101,21 @@ function objFramesOf(st, r, c) {
 }
 
 // 開いた鍵扉の絵（game/render-board.js の DOOR の分岐：横に連なった扉は doorLopen・単独は doorOpen。反転は閉じた絵と同じ）
+// 干上がった水門（凍った肌の潮ゲート）は枠だけ残る（同 TIDE_GATE の分岐）
 function openObjOf(d, tile) {
+	if (tile === TILE.TIDE_GATE && d.obj?.skin === 'frozen') return part('sluiceFrame', 'frozenTide');
 	if (tile !== TILE.DOOR) return undefined;
 	return part(d.obj.spr === 'doorL' ? 'doorLopen' : 'doorOpen', d.obj.pal, d.obj.flipX);
 }
 
-function lookOf(d, objFrames, openObj) {
+// 開いた門の平色＝床（同 setCellClass：閉じている間だけ門・水の色が付く）。同じ色なら渡さない
+const GATE_TILES = new Set([TILE.GATE, TILE.TIDE_GATE, TILE.GATE_RED, TILE.GATE_BLUE]);
+function openBaseOf(d, tile) {
+	const open = cellBaseColor(TILE.FLOOR, d.bgTile);
+	return GATE_TILES.has(tile) && open !== d.baseColor ? open : undefined;
+}
+
+function lookOf(d, objFrames, openObj, openBase) {
 	const look = {
 		base: d.baseColor,
 		ground: d.ground ? part(d.ground.spr, d.ground.pal) : null,
@@ -118,6 +127,7 @@ function lookOf(d, objFrames, openObj) {
 		stateful: d.obj?.role === 'stateful' ? 1 : 0,
 		objFrames,
 		openObj,
+		openBase,
 	};
 	const key = JSON.stringify(look);
 	let i = lookIndex.get(key);
@@ -137,7 +147,7 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 			const row = [];
 			for (let c = 0; c < st.cols; c++) {
 				const d = describeCell(st, r, c, undefined, layerKey);
-				row.push(lookOf(d, objFramesOf(st, r, c), openObjOf(d, st.tiles[r][c])));
+				row.push(lookOf(d, objFramesOf(st, r, c), openObjOf(d, st.tiles[r][c]), openBaseOf(d, st.tiles[r][c])));
 			}
 			grid.push(row);
 		}
@@ -330,6 +340,11 @@ const rules = {
 	compassItem: TILE.ITEM_COMPASS,
 	// 床の鍵（game/player.js handleTileEvent の KEY・段19）
 	keyItem: TILE.KEY,
+	// スイッチ類と門（段21・決まりは iPhone 版の Switches.swift）
+	switches: {
+		button: TILE.BUTTON, lever: TILE.SWITCH, gate: TILE.GATE, tide: TILE.TIDE_GATE,
+		red: TILE.SWITCH_RED, blue: TILE.SWITCH_BLUE, gateRed: TILE.GATE_RED, gateBlue: TILE.GATE_BLUE,
+	},
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない
@@ -337,7 +352,7 @@ const rules = {
 };
 console.log(write('rules.json', rules));
 // ── ⑦ 入口 ────────────────────────────────────────────────────
-// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅だけ（段16・下の killAll）＝ほかはずっと隠れる。
+// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅（段16・下の killAll）とスイッチ（段21・switchOn）＝ほかはずっと隠れる。
 // 穴・床に付いた条件は「橋が架かる」などで、始めの見た目は変わらない＝ここに入れない
 const APPEARING_TILES = new Set([TILE.MAP_ENTER, TILE.CHEST, TILE.KEY]);
 const registry = buildExitRegistry(map);
@@ -345,6 +360,8 @@ const enterStages = {};
 const hidden = {};
 // 敵の全滅で現れる物。iPhone 版に移していない敵が居る部屋は渡さない＝居ないことになっていて、戦わずに現れてしまう
 const killAll = {};
+// スイッチが入ると現れる物 → そのスイッチ（段21）
+const switchOn = {};
 for (const [layerKey, layer] of Object.entries(map.layers)) {
 	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
 		const id = `${layerKey}/${stageKey}`;
@@ -359,11 +376,15 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 		if (cells.length) hidden[id] = cells;
 		const byKill = cells.filter((key) => st.showConditions[key].trigger === 'killAll');
 		if (byKill.length && st.tiles.flat().every((t) => !ENEMY_META[t] || IOS_ENEMIES.includes(t))) killAll[id] = byKill;
+		for (const key of cells) {
+			const c = st.showConditions[key];
+			if (c.trigger === 'switchOn') (switchOn[id] ??= {})[key] = c.switchId;
+		}
 	}
 }
 // cooldownMs＝着いた直後に入り直さない時間（game/game.js mapEnterCooldownUntil の 1500。export されていない∴ spec で突き合わせる）
 console.log(write('enters.json', { version: 1, cooldownMs: 1500, stages: enterStages, hidden }));
-console.log(write('chests.json', { version: 1, stages: chestStages, killAll }));
+console.log(write('chests.json', { version: 1, stages: chestStages, killAll, switchOn }));
 // ── ⑨ ポーズ画面の地図 ────────────────────────────────────────
 // 地図が床に落ちている層だけ＝ほかの層では地図が手に入らない。
 const glanceColors = [];

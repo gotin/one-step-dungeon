@@ -17,6 +17,7 @@
 //   ⑦: 入口（enters.json）の行き先と、条件がそろうまで見えない物のセルが元のデータと同じ（段14）
 //   ⑧: 宝箱（chests.json）が盤面の宝箱すべてにあり、額・段階・開くかどうか・全滅で現れる物が元のデータと同じ（段16）
 //   ⑨: ポーズ画面の地図（maps.json）の色・通路の口・入口・ボスが Web 版の描き方と同じ（段18）
+//   ⑫: スイッチと門のタイル・つながり・スイッチで現れる物・開いた門の床の色と水門の枠が Web 版と同じ（段21）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -26,7 +27,7 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { SPRITES, PAL } from '../shared/sprites.js';
-import { describeCell, cellGlanceColor } from '../shared/cell-appearance.js';
+import { describeCell, cellGlanceColor, cellBaseColor } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import { TILE } from '../shared/tiles.js';
@@ -386,6 +387,7 @@ test('⑪ 鍵扉には開いた絵が付き、ほかの物には付かない', (
 		for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
 			const look = out.cells.looks[st.cells[r][c]];
 			const at = `${id} ${r},${c}`;
+			if (src.tiles[r][c] === TILE.TIDE_GATE) continue;   // 水門の枠は ⑫
 			if (src.tiles[r][c] !== TILE.DOOR) { expect(look.openObj, at).toBeUndefined(); continue; }
 			const [spr, pal, flip] = look.obj;
 			expect(look.openObj, at).toEqual([{ door: 'doorOpen', doorL: 'doorLopen' }[spr], pal, ...(flip ? [1] : [])]);
@@ -394,4 +396,48 @@ test('⑪ 鍵扉には開いた絵が付き、ほかの物には付かない', (
 		}
 	}
 	expect([...seen].sort()).toEqual(['door', 'doorL', 'doorL!']);
+});
+
+// ⑫ スイッチ類と門（段21）
+test('⑫ 門の開いた姿とスイッチのつながり・スイッチで現れる物が元のデータと同じ', () => {
+	expect(out.rules.switches).toEqual({
+		button: TILE.BUTTON, lever: TILE.SWITCH, gate: TILE.GATE, tide: TILE.TIDE_GATE,
+		red: TILE.SWITCH_RED, blue: TILE.SWITCH_BLUE, gateRed: TILE.GATE_RED, gateBlue: TILE.GATE_BLUE,
+	});
+	const gates = [TILE.GATE, TILE.TIDE_GATE, TILE.GATE_RED, TILE.GATE_BLUE], on = [TILE.BUTTON, TILE.SWITCH];
+	const count = { links: 0, appear: 0, openBase: 0, sluice: 0 };
+	for (const [id, st] of Object.entries(out.cells.stages)) {
+		const [layerKey, stageKey] = id.split('/');
+		const src = out.map.layers[layerKey].stages[stageKey];
+		const tileAt = (key) => { const [r, c] = key.split(','); return src.tiles[r]?.[c]; };
+		// 始めの色を持つ画面ができたら、iPhone 版の SwitchLog にも始めの色が要る
+		expect(src.initActiveColor, id).toBeUndefined();
+		// iPhone 版は links を配列としてしか読めない
+		expect(Array.isArray(src.links ?? []), id).toBe(true);
+		for (const l of src.links ?? []) {
+			expect(on, id).toContain(tileAt(l.switchId));
+			expect(gates.slice(0, 2), id).toContain(tileAt(l.gateId));
+			count.links++;
+		}
+		const want = {};
+		for (const [key, cond] of Object.entries(src.showConditions ?? {})) {
+			if (cond.trigger !== 'switchOn') continue;
+			expect(on, id).toContain(tileAt(cond.switchId));
+			want[key] = cond.switchId;
+			count.appear++;
+		}
+		expect(out.chests.switchOn[id] ?? {}, id).toEqual(want);
+		for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
+			const look = out.cells.looks[st.cells[r][c]], tile = src.tiles[r][c], at = `${id} ${r},${c}`;
+			const floor = cellBaseColor(TILE.FLOOR, src.bgTiles?.[`${r},${c}`]);
+			expect(look.openBase, at).toBe(gates.includes(tile) && look.base !== floor ? floor : undefined);
+			if (look.openBase) count.openBase++;
+			if (tile !== TILE.TIDE_GATE) continue;
+			const frozen = look.obj[1] === 'frozenTide';
+			expect(look.openObj, at).toEqual(frozen ? ['sluiceFrame', 'frozenTide'] : undefined);
+			if (frozen) count.sluice++;
+		}
+	}
+	expect([count.links > 50, count.appear, count.openBase > 20, count.sluice > 10]).toEqual([true, 12, true, true]);
+	for (const s of ['lever', 'button', 'switchRed', 'switchBlu']) expect(out.sprites.sprites[s].frames.length, s).toBe(2);
 });

@@ -6,6 +6,7 @@
 // 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
 // 宝箱に乗ると開く。敵を全滅させると現れる宝箱・入口もある（段16・Chests.swift）。
 // 鍵を拾い、鍵扉へ押して進むと開く（段19・KeyRing.swift）。
+// レバーと色スイッチは剣で叩き、床ボタンは踏む。つながった門が開く（段21・Switches.swift）。
 // 進み具合は端末の中へ自動で書く。記録があれば「続きから／はじめから」を出す（段20・SaveData.swift）。
 // 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
@@ -109,6 +110,11 @@ final class GameScene: SKScene {
 	// MARK: 段19 鍵
 	private var keyRing = KeyRing()
 
+	// MARK: 段21 スイッチと門
+	private var switches = SwitchLog()
+	/// 最後に描いたときに踏んでいた床ボタン
+	private var shownPressed: Set<String> = []
+
 	// MARK: 段17 道具
 	private var tools = HeldTools()
 	private var toolNodes: [ScreenLayout.Button: SKNode] = [:]
@@ -191,7 +197,7 @@ final class GameScene: SKScene {
 		#if DEBUG
 		applyDebugLaunchArguments()
 		#endif
-		walker?.cleared = walkableCells
+		updateWalkable()
 		enterField()
 		savedState = snapshot
 		if save != nil { titleMenu = TitleMenu() }
@@ -236,6 +242,7 @@ final class GameScene: SKScene {
 		s.openedChests = openedChests
 		s.appeared = appeared
 		s.defeats = defeats
+		s.switches = switches
 		return s
 	}
 
@@ -260,6 +267,7 @@ final class GameScene: SKScene {
 		openedChests = s.openedChests
 		appeared = s.appeared
 		defeats = s.defeats
+		switches = s.switches
 		// 入口の上で書いた記録から始めて、最初の1歩で入り直さない
 		entersClosedUntil = gameMs + (enters?.cooldownMs ?? 0)
 	}
@@ -303,7 +311,7 @@ final class GameScene: SKScene {
 			titleMenu = nil
 			store?.delete()
 			restore(SaveData())
-			walker?.cleared = walkableCells
+			updateWalkable()
 			enterField()
 			savedState = snapshot
 			layout()
@@ -575,6 +583,7 @@ final class GameScene: SKScene {
 		swordSprite = nil
 		fistSprite = nil
 		b.setAnimFrame(animFrame)
+		showSwitches()
 		placeHero(animated: false)
 		enemyNodes = [:]
 		for e in field?.enemies ?? [] {
@@ -681,6 +690,7 @@ final class GameScene: SKScene {
 		walker = w
 		placeHero(animated: moved)
 		if moved {
+			if pressedButtons != shownPressed { refreshSwitches() }
 			if !pickUpFloorItem(), !openChest() { pickUpDrop() }
 			checkStageTransition()
 		}
@@ -706,6 +716,56 @@ final class GameScene: SKScene {
 			blockHaptic.impactOccurred()
 			messageBar?.show("扉を開けた！", icons: [("key", "key")], seconds: 1.5)
 		}
+	}
+
+	// MARK: - スイッチと門
+
+	/// いま踏んでいる床ボタン
+	private var pressedButtons: Set<String> {
+		guard let walker, let rules else { return [] }
+		return SwitchLog.pressed(by: walker, rules.switches)
+	}
+
+	private var openGates: Set<String> {
+		guard let walker, let rules else { return [] }
+		return switches.openGates(in: stageId, walker.stage, rules.switches, pressed: pressedButtons)
+	}
+
+	/// スイッチと門を今の状態の絵にする
+	private func showSwitches() {
+		guard let walker, let rules, let board else { return }
+		let t = rules.switches, open = openGates
+		shownPressed = pressedButtons
+		let lit = switches.lit(in: stageId, walker.stage, t, pressed: shownPressed)
+		let looks = [t.button: ("button", "button"), t.lever: ("lever", "lever"), t.red: ("switchRed", "switchRed"), t.blue: ("switchBlu", "switchBlu")]
+		let gates: Set<String> = [t.gate, t.tide, t.gateRed, t.gateBlue]
+		for (r, row) in walker.stage.tiles.enumerated() {
+			for (c, tile) in row.enumerated() {
+				if let part = looks[tile] { board.setSwitch(r: r, c: c, lit: lit.contains("\(r),\(c)"), part: part) }
+				if gates.contains(tile) { board.setGate(r: r, c: c, open: open.contains("\(r),\(c)")) }
+			}
+		}
+	}
+
+	/// スイッチが替わった＝門を開け閉めし、条件がそろった物を出す
+	private func refreshSwitches() {
+		updateWalkable()
+		showSwitches()
+		dropHaptic.impactOccurred()
+		reveal(chests?.appearing(in: stageId, on: switches.on(in: stageId, pressed: pressedButtons), appeared: appeared[stageId] ?? []) ?? [])
+	}
+
+	/// 目の前のスイッチを剣で叩く。叩く物が無ければ false
+	private func hitSwitch(_ w: Walker, _ rules: WalkRules) -> Bool {
+		switch switches.hit(by: w, in: stageId, rules.switches) {
+		case .nothing:
+			return false
+		case .denied:
+			pickHaptic.notificationOccurred(.warning)
+		case .switched:
+			refreshSwitches()
+		}
+		return true
 	}
 
 	private func updateWallet() { walletNode?.show(rupees, keys: keyRing.count) }
@@ -845,7 +905,12 @@ final class GameScene: SKScene {
 
 	/// 敵を倒した後に見る＝全滅で現れる宝箱・入口を出す
 	private func revealAfterKill() {
-		guard let field, let cells = chests?.appearing(in: stageId, enemiesLeft: field.enemies.count, appeared: appeared[stageId] ?? []), !cells.isEmpty else { return }
+		guard let field else { return }
+		reveal(chests?.appearing(in: stageId, enemiesLeft: field.enemies.count, appeared: appeared[stageId] ?? []) ?? [])
+	}
+
+	private func reveal(_ cells: [String]) {
+		guard !cells.isEmpty else { return }
 		appeared[stageId, default: []].formUnion(cells)
 		for key in cells {
 			let p = key.split(separator: ",").compactMap { Int($0) }
@@ -1145,9 +1210,10 @@ final class GameScene: SKScene {
 
 	private func checkStageTransition() {
 		guard let map, let rules, let w = walker, let layer = map.layers[layerName] else { return }
-		let travel = StageTravel(layer: layer, rules: rules) { [layerName, cutBushes, keyRing] key in
+		let travel = StageTravel(layer: layer, rules: rules) { [layerName, cutBushes, keyRing, switches] key in
 			let id = "\(layerName)/\(key)"
-			return (cutBushes[id] ?? []).union(keyRing.opened(in: id))
+			let gates = layer.stages[key].map { switches.openGates(in: id, $0, rules.switches) } ?? []
+			return (cutBushes[id] ?? []).union(keyRing.opened(in: id)).union(gates)
 		}
 		switch travel.resolve(stageKey: stageKey, walker: w) {
 		case nil:
@@ -1182,7 +1248,7 @@ final class GameScene: SKScene {
 			self.layerName = nextLayer
 			self.stageKey = next
 			self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: dir)
-			self.walker?.cleared = self.walkableCells
+			self.updateWalkable()
 			if let combat = self.combat {
 				self.defeats.moved(to: self.stageId, isField: self.layerName == "field", respawnMoves: combat.respawnMoves)
 			}
@@ -1340,8 +1406,14 @@ final class GameScene: SKScene {
 		(cutBushes[stageId] ?? []).union(talks.filter { !story.isPresent($0.value) }.keys)
 	}
 
-	/// 歩けるようになったセル＝上の openCells と、開いた扉（扉は絵が残る＝描かない物には入れない）
-	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)) }
+	/// 歩けるようになったセル＝上の openCells と、開いた扉・門（また閉じる・絵が残る＝描かない物には入れない）
+	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)).union(openGates) }
+
+	/// 歩けるセルを勇者に渡し直す。先に作ってから渡す＝walkableCells も walker を読む∴1つの文で書くと排他違反で落ちる
+	private func updateWalkable() {
+		let cells = walkableCells
+		walker?.cleared = cells
+	}
 
 	private var talkTarget: Talk? {
 		guard let walker else { return nil }
@@ -1428,6 +1500,7 @@ final class GameScene: SKScene {
 		placeHero(animated: false)   // 攻撃ポーズの絵・歩きの途中なら今のセルへ置き直す
 		showSword(w, board: board, atlas: atlas)
 
+		if hitSwitch(w, rules) { return }   // スイッチ → 敵 → 茂みの順（Web 版と同じ）
 		if strikeEnemy(w, board: board) { return }   // 敵に届いたら茂みは切らない（Web 版と同じ順）
 		let f = Sword.frontCell(w)
 		if Sword.cut(stage: w.stage, rules: rules, cleared: w.cleared, r: f.r, c: f.c) == .cut {
