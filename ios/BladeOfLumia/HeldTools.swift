@@ -16,7 +16,7 @@ struct ToolRules: Decodable {
 	let pal: String
 }
 
-struct HeldTools: Equatable {
+struct HeldTools: Codable, Equatable {
 	enum Use: Equatable { case none, full, healed }
 
 	/// 持っている道具（手に入れた順）と数

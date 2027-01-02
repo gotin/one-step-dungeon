@@ -9,7 +9,7 @@
 import Foundation
 
 /// 持っている剣（-1＝剣なし＝Web 版 player.swordTier の初期値）
-struct HeldSword: Equatable {
+struct HeldSword: Codable, Equatable {
 	private(set) var tier = -1
 
 	var isHeld: Bool { tier >= 0 }

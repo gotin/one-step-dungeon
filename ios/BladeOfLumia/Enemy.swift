@@ -380,7 +380,7 @@ struct EnemyField {
 }
 
 /// 倒した敵の記録（画面ごと）。field の雑魚は、倒してから respawnMoves 回画面を移ると戻る（Web 版 Phase 9-5b）
-struct DefeatLog {
+struct DefeatLog: Codable, Equatable {
 	private var defeated: [String: Set<String>] = [:]
 	private var lastKillMove: [String: Int] = [:]
 	private(set) var stageMoves = 0
@@ -400,7 +400,11 @@ struct DefeatLog {
 }
 
 /// 勇者の体力と、被弾した後の無敵（Web 版 combat.js takeDamage）
-struct HeroHealth {
+struct HeroHealth: Codable, Equatable {
+	/// 無敵の残りは記録しない（読み込むとゲームの中の時刻が 0 から始まる）
+	private enum CodingKeys: String, CodingKey { case maxHp, hp }
+	static func == (a: HeroHealth, b: HeroHealth) -> Bool { a.maxHp == b.maxHp && a.hp == b.hp }
+
 	enum Heart: String { case full = "heart", half = "heartHalf", empty = "heartEmpty" }
 
 	private(set) var maxHp: Int

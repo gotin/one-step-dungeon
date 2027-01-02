@@ -26,7 +26,7 @@ struct ChartsFile: Decodable {
 }
 
 /// 持っている地図とコンパス（層ごと＝その層で拾った物はその層だけで効く）
-struct HeldCharts: Equatable {
+struct HeldCharts: Codable, Equatable {
 	enum Kind { case map, compass }
 	private(set) var maps: Set<String> = []
 	private(set) var compasses: Set<String> = []

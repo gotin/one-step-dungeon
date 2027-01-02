@@ -47,7 +47,7 @@ struct ChestsFile: Decodable {
 }
 
 /// 身につけた防具と盾（-1＝なし）・疾風の靴
-struct HeldGear: Equatable {
+struct HeldGear: Codable, Equatable {
 	private(set) var armorTier = -1
 	private(set) var shieldTier = -1
 	/// 疾風の靴（持つまで走るボタンを出さず、Shift も効かない＝Web 版 hasSwiftBoots）
@@ -87,7 +87,7 @@ struct HeldGear: Equatable {
 }
 
 /// ハートのかけら（決まった数で器1つになる）
-struct HeartPieces: Equatable {
+struct HeartPieces: Codable, Equatable {
 	private(set) var count = 0
 
 	/// 1つ足す。器になったら true
