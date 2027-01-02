@@ -54,6 +54,8 @@ struct WalkRules: Decodable {
 	var rupeeItems: [String: Int] = [:]
 	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
 	var shotWalls: [String] = []
+	/// 飛ぶ敵が越えるタイル（段15）＝水・溶岩・空
+	var airOver: [String] = []
 
 	var blocked: Set<String> { Set(footSolid).union(closedAtStart).union([door, water]) }
 	/// 着地で立てないタイル（Web 版 game/game.js arrivalTileBlocked の「状態の無い」部分）
@@ -98,12 +100,14 @@ struct Walker {
 	var dir: Dir = .down
 	let stage: MapFile.Stage
 	private let blocked: Set<String>
+	private let airOver: Set<String>
 	/// 切った茂みのセル（"行,列"）＝歩ける（Web 版 ss.cutBushes）
 	var cleared: Set<String> = []
 
 	init(stage: MapFile.Stage, rules: WalkRules, row: Int, col: Int) {
 		self.stage = stage
 		self.blocked = rules.blocked
+		airOver = Set(rules.airOver)
 		x2 = col * 2
 		y2 = row * 2
 	}
@@ -112,6 +116,7 @@ struct Walker {
 	init(stage: MapFile.Stage, rules: WalkRules, x2: Int, y2: Int, dir: Dir) {
 		self.stage = stage
 		self.blocked = rules.blocked
+		airOver = Set(rules.airOver)
 		self.x2 = x2
 		self.y2 = y2
 		self.dir = dir
@@ -127,12 +132,19 @@ struct Walker {
 		return true
 	}
 
-	/// 半マス単位の位置 (x2, y2) に体を置けるか＝重なるセルがすべて歩けるか
-	func canStand(x2: Int, y2: Int) -> Bool {
+	/// 飛ぶ敵がセル (r, c) に居られるか＝水（下地の水も）・溶岩・空は越える。ほかは歩く物と同じ
+	private func cellFlyable(_ r: Int, _ c: Int) -> Bool {
+		if stage.bgTiles?["\(r),\(c)"] == "~" { return true }
+		if r >= 0, r < stage.rows, c >= 0, c < stage.cols, airOver.contains(stage.tiles[r][c]) { return true }
+		return cellWalkable(r, c)
+	}
+
+	/// 半マス単位の位置 (x2, y2) に体を置けるか＝重なるセルがすべて歩けるか（flying＝飛んで居られるか）
+	func canStand(x2: Int, y2: Int, flying: Bool = false) -> Bool {
 		let c0 = Int(floor(Double(x2) / 2)), c1 = x2 % 2 == 0 ? c0 : c0 + 1
 		let r0 = Int(floor(Double(y2) / 2)), r1 = y2 % 2 == 0 ? r0 : r0 + 1
 		for r in r0...r1 {
-			for c in c0...c1 where !cellWalkable(r, c) { return false }
+			for c in c0...c1 where !(flying ? cellFlyable(r, c) : cellWalkable(r, c)) { return false }
 		}
 		return true
 	}

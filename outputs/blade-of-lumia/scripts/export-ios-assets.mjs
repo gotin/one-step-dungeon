@@ -55,7 +55,7 @@ const OUT_DIR = resolve(process.argv[2] ?? join(REPO_DIR, 'ios/BladeOfLumia/Gene
 const SKIP_LAYERS = new Set(['test_mechanics']);
 
 // iPhone 版へ動きを移し終えた敵。ここに無い敵は iPhone 版では出ない（絵だけ置くと動かない的になる）
-const IOS_ENEMIES = [TILE.PATROL, TILE.CHASER, TILE.SENTRY];
+const IOS_ENEMIES = [TILE.PATROL, TILE.CHASER, TILE.SENTRY, TILE.BAT_SWARM];
 
 const map = JSON.parse(readFileSync(join(GAME_DIR, 'work/blade-of-lumia.json'), 'utf8'));
 for (const k of SKIP_LAYERS) delete map.layers[k];
@@ -245,6 +245,8 @@ const rules = {
 	rupeeItems: { [TILE.ITEM_RUPEE]: RUPEE_VALUE.rupee, [TILE.ITEM_RUPEE_LARGE]: RUPEE_VALUE.rupeeBlue },
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
+	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない
+	airOver: [TILE.WATER, TILE.LAVA, TILE.SKY],
 };
 console.log(write('rules.json', rules));
 // ── ⑦ 入口 ────────────────────────────────────────────────────
@@ -277,9 +279,12 @@ for (const t of IOS_ENEMIES) {
 	// iPhone 版が知っている攻撃は体当たり（charge）と槍（spear）だけ＝他の攻撃の敵を足したら気づけるように止める
 	const type = m.attack?.type;
 	if (!['charge', 'spear'].includes(type) || m.attacks) throw new Error(`iPhone 版が知らない攻撃: ${t}`);
+	// 歩き方は陸（指定なし）と飛行（air）だけを知っている
+	if (![undefined, 'air'].includes(m.move)) throw new Error(`iPhone 版が知らない歩き方: ${t}`);
 	enemies[t] = {
 		name: m.name, hp: m.hp, atk: m.atk, def: m.def, speed: m.speed, sprite: m.sprite, pal: m.pal,
 		roam: m.roam ?? null,
+		flies: m.move === 'air', zigzag: m.zigzag ?? null, sideView: !!m.sideView,
 		slam: type !== 'charge' ? null : {
 			range: m.attack.range ?? SLAM_RANGE,
 			windupMs: m.attack.windupMs ?? SLAM_WINDUP_MS,

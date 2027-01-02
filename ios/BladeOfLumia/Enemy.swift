@@ -1,11 +1,13 @@
 // 段7：敵の動きと戦いの決まり。描画から切り離す（XCTest で確かめられるように）。
-// 移した敵は巡回兵（タイル E）・追跡者（タイル C・段11）・騎士（タイル F・段12）＝Web 版 game/enemy-ai.js enemyTick のうち、この3種が通る道だけを移した：
+// 移した敵は巡回兵（タイル E）・追跡者（タイル C・段11）・騎士（タイル F・段12）・
+// コウモリ群（タイル ξ・段15）＝Web 版 game/enemy-ai.js enemyTick のうち、この4種が通る道だけを移した：
 //   ・追跡者は roam を持たない＝うろつかず、離れていても最初から追う。ほかは巡回兵と同じ体当たり（数値だけ違う）
 //   ・気づくまでは家（置かれた場所）の周りを歩く（enemyRoam）。気づいたら追う（enemyChase）
 //   ・体当たり＝予告（その場で止まって膨らむ）→ 予告が明けたときにまだ間合いの中なら当たる → 硬直 → 間隔
 //     ∴予告を見て離れれば避けられる。触れただけでは痛くない
 //   ・騎士は体当たりの代わりに槍を投げる＝縦か横に揃い（ずれ 1 マス未満）射程の中なら、間隔ごとに予告なしで投げる。
 //     投げても足は止まらない。飛んだ後の決まりは EnemyShot.swift
+//   ・コウモリ群は最初から追う。水・溶岩・空を飛び越え、勇者の脇を左右交互に狙ってジグザグに寄る（enemyZigzagFly）。攻撃は体当たり
 //   ・勇者とも敵どうしとも重ならない
 // 時刻は論理時間（ミリ秒・120ms 刻み）＝Web 版の gameNow と同じ∴長さの丸まり方も同じになる。
 // 数値は combat.json（書き出し）から読む＝ここに写さない。
@@ -34,6 +36,11 @@ struct CombatRules: Decodable {
 		let sprite: String
 		let pal: String
 	}
+	/// ジグザグ飛行（段15）。勇者の脇 amplitude マスを狙い、periodMs ごとに左右を入れ替える
+	struct Zigzag: Decodable {
+		let amplitude: Double
+		let periodMs: Int
+	}
 	/// 剣の段階（Web 版 SWORD_TIERS）。atk＝持ったときの勇者の攻撃力・bonus＝剣の分だけ（拾った知らせに出す）
 	struct SwordTier: Decodable {
 		let name: String
@@ -51,6 +58,11 @@ struct CombatRules: Decodable {
 		let sprite: String
 		let pal: String
 		let roam: Roam?
+		/// 水・溶岩・空を飛び越える
+		let flies: Bool
+		let zigzag: Zigzag?
+		/// 横向きの絵（右向き）＝勇者が左に居れば左右反転する
+		let sideView: Bool
 		/// 攻撃はどちらか1つ（体当たり／槍）
 		let slam: Slam?
 		let spear: Spear?
@@ -88,6 +100,15 @@ struct Enemy {
 	fileprivate var noticeHoldUntil = 0
 	fileprivate var roamTarget: (r: Int, c: Int)?
 	fileprivate var roamPauseUntil = 0.0
+	fileprivate var zigzagMoves = 0
+
+	/// 絵を左右反転するか（Web 版 applySideFacing＝歩く向きではなく勇者の居る側で決める）
+	func facesLeft(toward hero: HalfPos) -> Bool { meta.sideView && hero.x2 < pos.x2 }
+
+	/// 周期のずれ＝置かれたセルから決まる（乱数なし・同じ部屋の敵が一斉に振れない。Web 版 phaseOffsetMs）
+	func phaseOffset(_ span: Int) -> Int {
+		id.utf16.reduce(0) { ($0 * 31 + Int($1)) % 100_003 } % span
+	}
 
 	/// 体当たりが届くか＝十字の間合い（Web 版 slamReachHit：主軸 range 以内・直交のずれ 0.8 以内）
 	func slamReaches(_ hero: HalfPos) -> Bool {
@@ -178,7 +199,13 @@ struct EnemyField {
 		guard !busy, now >= enemies[i].freezeUntil else { return }
 		// ③ 歩く
 		if !enemies[i].holdPost {
-			if roaming { roam(i, now: now, hero: hero) } else { chase(i, hero: hero) }
+			if let z = enemies[i].meta.zigzag {
+				zigzag(i, z, now: now, hero: hero)
+			} else if roaming {
+				roam(i, now: now, hero: hero)
+			} else {
+				chase(i, hero: hero)
+			}
 		}
 		// ④ 間合いに入っていれば攻撃する（体当たりは予告から・槍はその場で投げる）
 		let e = enemies[i]
@@ -236,6 +263,25 @@ struct EnemyField {
 		face(i, dx: dx, dy: dy)
 	}
 
+	/// ずれの大きい軸を詰める手と、直交する軸で勇者の脇へ振る手を、1手おきに使う（Web 版 enemyZigzagFly）
+	private mutating func zigzag(_ i: Int, _ cfg: CombatRules.Zigzag, now: Int, hero: Walker) {
+		guard takesStep(i) else { return }
+		let e = enemies[i]
+		let side = (now + e.phaseOffset(cfg.periodMs * 2)) / cfg.periodMs % 2 == 0 ? 1.0 : -1.0
+		let dx = hero.x2 - e.pos.x2, dy = hero.y2 - e.pos.y2
+		let vertical = abs(dy) >= abs(dx)
+		// 半マス単位。ずれが 1/4 マス（＝0.5）に満たない軸へは動かない
+		func sign(_ v: Double) -> Int? { abs(v) < 0.5 ? nil : (v > 0 ? 1 : -1) }
+		let main = sign(Double(vertical ? dy : dx))
+			.map { HalfPos(x2: e.pos.x2 + (vertical ? 0 : $0), y2: e.pos.y2 + (vertical ? $0 : 0)) }
+		let lateral = sign(Double(vertical ? dx : dy) + cfg.amplitude * 2 * side)
+			.map { HalfPos(x2: e.pos.x2 + (vertical ? $0 : 0), y2: e.pos.y2 + (vertical ? 0 : $0)) }
+		enemies[i].zigzagMoves += 1
+		let order = enemies[i].zigzagMoves % 2 == 1 ? [lateral, main] : [main, lateral]
+		if let p = order.compactMap({ $0 }).first(where: { canStand(i, $0, hero: hero) }) { enemies[i].pos = p }
+		face(i, dx: dx, dy: dy)
+	}
+
 	private mutating func roam(_ i: Int, now: Int, hero: Walker) {
 		guard let cfg = enemies[i].meta.roam, Double(now) >= enemies[i].roamPauseUntil else { return }
 		if enemies[i].roamTarget == nil { enemies[i].roamTarget = pickTarget(i, cfg, hero: hero) }
@@ -279,7 +325,7 @@ struct EnemyField {
 	/// 敵 i が p に立てるか（Web 版 isPassableForEnemy＝盤の外へは出ない・勇者と敵に重ならない）
 	private func canStand(_ i: Int, _ p: HalfPos, hero: Walker) -> Bool {
 		guard p.x2 >= 0, p.y2 >= 0, p.x2 <= (hero.stage.cols - 1) * 2, p.y2 <= (hero.stage.rows - 1) * 2,
-			  hero.canStand(x2: p.x2, y2: p.y2) else { return false }
+			  hero.canStand(x2: p.x2, y2: p.y2, flying: enemies[i].meta.flies) else { return false }
 		for (j, o) in enemies.enumerated() where j != i && p.overlap(o.pos) > 0 { return false }
 		return !p.deepens(from: enemies[i].pos, over: hero.pos)
 	}

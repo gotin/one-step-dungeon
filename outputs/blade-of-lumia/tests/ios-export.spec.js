@@ -128,11 +128,12 @@ test('④ 盤面が指す絵とパレットがすべて書き出されている'
 
 test('⑤ 戦いの数値が Web 版と同じ', () => {
 	const c = out.combat;
-	expect(Object.keys(c.enemies)).toEqual(['E', 'C', 'F']);
+	expect(Object.keys(c.enemies)).toEqual(['E', 'C', 'F', 'ξ']);
 	for (const [tile, e] of Object.entries(c.enemies)) {
 		const m = ENEMY_META[tile];
 		for (const k of ['name', 'hp', 'atk', 'def', 'speed', 'sprite', 'pal']) expect(e[k], `${tile}.${k}`).toBe(m[k]);
 		expect(e.roam, `${tile}.roam`).toEqual(m.roam ?? null);
+		expect([e.flies, e.zigzag, e.sideView], `${tile} の動き`).toEqual([m.move === 'air', m.zigzag ?? null, !!m.sideView]);
 		if (tile === 'F') {
 			expect(e.slam).toBeNull();
 			expect(e.spear).toEqual({ range: m.attack.range, cooldownMs: m.attack.cooldown, speed: m.attack.projectileSpeed, sprite: 'spear', pal: 'spear' });
@@ -145,6 +146,10 @@ test('⑤ 戦いの数値が Web 版と同じ', () => {
 	expect(out.sprites.palettes.spear).toBeTruthy();
 	const passable = readFileSync(join(GAME_DIR, 'game/projectile.js'), 'utf8').match(/function isTilePassableForProj[\s\S]*?\n\t}/)[0];
 	expect(out.rules.shotWalls).toEqual([...passable.matchAll(/tile === TILE\.(\w+)/g)].map((m) => TILE[m[1]]));
+	// 飛ぶ敵（段15）が越えるタイル＝passable.js の 'air' の枝（水は isWaterAt・ほかは名指し）
+	const air = readFileSync(join(GAME_DIR, 'game/passable.js'), 'utf8').match(/if \(move === 'air'\) \{[\s\S]*?\n\t\t\}/)[0];
+	expect(air).toContain('isWaterAt(r, c)');
+	expect(out.rules.airOver).toEqual([TILE.WATER, ...[...air.matchAll(/t === TILE\.(\w+)/g)].map((m) => TILE[m[1]])]);
 	for (const h of ['heart', 'heartHalf', 'heartEmpty']) expect(out.sprites.sprites[h], h).toBeTruthy();
 	expect(c).toMatchObject({ tickMs: C.TICK_MS, invincibleMs: C.INVINCIBLE_MS, hpPerHeart: C.HP_PER_HEART, swordReach: C.SWORD_REACH, respawnMoves: C.RESPAWN_MOVES });
 	// 勇者の攻撃力は素手の分（BASE_ATK）を足した値＝剣の分だけを渡すと、巡回兵が木の剣1振りで倒れない（段8 の移植もれ）
