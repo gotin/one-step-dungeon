@@ -375,3 +375,23 @@ test('⑩ レバー・ボタン・色スイッチ・燭台・ボスの口は始�
 	expect([...seen].sort()).toEqual([TILE.TORCH, ...stillTiles].sort());
 	expect(lit).toBeGreaterThan(5);
 });
+
+// ⑪ 鍵扉には開いた絵が付く（Web 版 game/render-board.js の DOOR の分岐と同じ選び方・段19）
+test('⑪ 鍵扉には開いた絵が付き、ほかの物には付かない', () => {
+	expect(out.rules.keyItem).toBe(TILE.KEY);
+	const seen = new Set();
+	for (const [id, st] of Object.entries(out.cells.stages)) {
+		const [layerKey, stageKey] = id.split('/');
+		const src = out.map.layers[layerKey].stages[stageKey];
+		for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
+			const look = out.cells.looks[st.cells[r][c]];
+			const at = `${id} ${r},${c}`;
+			if (src.tiles[r][c] !== TILE.DOOR) { expect(look.openObj, at).toBeUndefined(); continue; }
+			const [spr, pal, flip] = look.obj;
+			expect(look.openObj, at).toEqual([{ door: 'doorOpen', doorL: 'doorLopen' }[spr], pal, ...(flip ? [1] : [])]);
+			expect(out.sprites.sprites[look.openObj[0]], at).toBeTruthy();
+			seen.add(`${spr}${flip ? '!' : ''}`);
+		}
+	}
+	expect([...seen].sort()).toEqual(['door', 'doorL', 'doorL!']);
+});

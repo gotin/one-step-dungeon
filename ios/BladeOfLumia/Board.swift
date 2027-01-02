@@ -32,6 +32,8 @@ struct CellsFile: Decodable {
 		let stateful: Int
 		/// 物の絵で回すコマの並び。無ければ全コマ・1つなら静止（状態で絵が決まる物＝書き出しが決める）
 		let objFrames: [Int]?
+		/// 開いた扉の絵（鍵扉だけ・段19）
+		let openObj: Part?
 	}
 	struct Stage: Decodable {
 		let rows: Int
@@ -73,8 +75,11 @@ final class BoardNode: SKNode {
 	/// 始めは描かなかった物の絵（段16：条件がそろうと現れる宝箱・入口）
 	private var skipped: [String: (part: CellsFile.Part, frames: [Int]?, z: CGFloat)] = [:]
 
-	/// cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
-	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = []) {
+	/// 扉のセル → 開いた絵
+	private var openParts: [String: CellsFile.Part] = [:]
+
+	/// opened＝開いた扉のセル。cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
+	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = [], opened: Set<String> = []) {
 		rows = stage.rows
 		cols = stage.cols
 		self.cell = cell
@@ -85,6 +90,7 @@ final class BoardNode: SKNode {
 				draw(looks[stage.cells[r][c]], r: r, c: c, atlas: atlas, skipObj: cleared.contains("\(r),\(c)"))
 			}
 		}
+		for key in opened { showOpenDoor(key) }
 	}
 
 	/// 動く絵のコマを揃える（0〜11 で回る時計の値＝絵のコマ数で割った余りを描く）
@@ -114,6 +120,21 @@ final class BoardNode: SKNode {
 		guard let n = objNodes.removeValue(forKey: "\(r),\(c)") else { return }
 		n.removeFromParent()
 		animated.removeAll { $0.node === n }
+	}
+
+	private func showOpenDoor(_ key: String) {
+		guard let p = openParts[key] else { return }
+		objNodes[key]?.texture = atlas?.texture(p.sprite, palette: p.palette, flipX: p.flipX)
+	}
+
+	/// 扉を開いた絵に替えて、黄色く光らせる（Web 版 showDoorOpenEffect＝0.5 秒）
+	func openDoor(r: Int, c: Int) {
+		showOpenDoor("\(r),\(c)")
+		let n = SKSpriteNode(color: SKColor(red: 1, green: 220 / 255, blue: 80 / 255, alpha: 0.75), size: CGSize(width: cell, height: cell))
+		n.position = center(r: CGFloat(r), c: CGFloat(c))
+		n.zPosition = 110
+		addChild(n)
+		n.run(.sequence([.fadeOut(withDuration: 0.5), .removeFromParent()]))
 	}
 
 	/// 描かずにおいた物の絵を出す（全滅で現れた宝箱・入口）
@@ -160,6 +181,7 @@ final class BoardNode: SKNode {
 		if let gc = look.groundConnect { connect(gc) } else if let g = look.ground { sprite(g) }
 		if let oc = look.objConnect { connect(oc) }
 		if let o = look.obj {
+			openParts["\(r),\(c)"] = look.openObj
 			if skipObj { skipped["\(r),\(c)"] = (o, look.objFrames, z) } else { objNodes["\(r),\(c)"] = sprite(o, frames: look.objFrames) }
 		}
 	}
