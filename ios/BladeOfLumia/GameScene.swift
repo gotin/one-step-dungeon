@@ -23,6 +23,8 @@ final class GameScene: SKScene {
 
 	private var style: ControlStyle = ControlStyle(rawValue: UserDefaults.standard.string(forKey: "controlStyle") ?? "") ?? .stick
 	private var control: MoveControl?
+	/// 外付けキーボード（シミュレータでは Mac のキーボード）
+	private var keyboard: KeyboardControl?
 	private var styleButton: SKLabelNode?
 	private var touchOwners: [ObjectIdentifier: MoveControl] = [:]
 
@@ -130,6 +132,17 @@ final class GameScene: SKScene {
 		enterField()
 		layout()
 		openIntro()
+		keyboard = KeyboardControl { [weak self] in self?.keyPressed($0) }
+	}
+
+	private func keyPressed(_ press: KeyState.Press) {
+		if gameOverNode != nil {
+			retry()
+		} else if conversation != nil {
+			advanceDialog()
+		} else if press == .action {
+			pressAction()
+		}
 	}
 
 	#if DEBUG
@@ -347,13 +360,16 @@ final class GameScene: SKScene {
 			if conversation != nil { advanceDialog() } else { pressAction() }
 		}
 		#endif
-		guard conversation == nil else { return }
+		guard conversation == nil else {
+			keyboard?.useTap()
+			return
+		}
 		tickWorld()
 		guard gameOverNode == nil else { return }
 		#if DEBUG
-		let held = control?.current ?? autoWalk
+		let held = control?.current ?? keyboard?.current ?? autoWalk
 		#else
-		let held = control?.current
+		let held = control?.current ?? keyboard?.current
 		#endif
 		updateSwordButton()
 		// 構えが終わったら剣をしまい、ふつうの絵へ戻す
@@ -368,6 +384,7 @@ final class GameScene: SKScene {
 		guard !isTransitioning, !swordClock.posing(at: currentTime), var w = walker, let d = held else { return }
 		guard currentTime - lastStepAt >= stepSeconds else { return }
 		lastStepAt = currentTime
+		keyboard?.useTap()
 		let moved = w.step(d, enemies: field?.positions ?? [])
 		walker = w
 		placeHero(animated: moved)

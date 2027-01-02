@@ -34,3 +34,5 @@ xcrun simctl bootstatus "$DEVICE_ID" -b >/dev/null
 xcrun simctl install "$DEVICE_ID" "$DERIVED/Build/Products/Debug-iphonesimulator/BladeOfLumia.app"
 xcrun simctl launch --terminate-running-process "$DEVICE_ID" local.dev.bladeoflumia "$@" >/dev/null
 echo "起動した。シミュレータの窓を横向きにする＝⌘→（または ⌘←）"
+echo "キーボード：矢印か WASD＝歩く・スペースか Z＝剣／話す／次へ・Enter＝次へ／もう一度"
+echo "効かないとき＝シミュレータの窓を一度押す・メニュー I/O → Keyboard → Connect Hardware Keyboard を入れる"
