@@ -4,7 +4,7 @@
 //   ・ダンジョン＝部屋が 24 点の四角・あいだの 3 点に通路の口。地図を持つと、行っていない部屋も暗い色で見える
 //     入口の部屋には門の絵・コンパスを持つとボスの部屋が赤い「!」
 // 色の答え・通路・入口は maps.json（書き出し）から読む。
-// まだ無い物：目的地の印・ボスを倒した後に「!」を消す（ボスをまだ移していない）。
+// まだ無い物：ボスを倒した後に「!」を消す（ボスをまだ移していない）。
 
 import Foundation
 
@@ -84,7 +84,7 @@ struct ChartImage: Equatable {
 	static let room = 24, gap = 3
 
 	/// visited＝その層で行った画面（"列,行"）。地図の無い層・今いる画面が載っていないときは nil
-	init?(_ file: ChartsFile, layer: String, stage: String, rows: Int, cols: Int, visited: Set<String>, compass: Bool) {
+	init?(_ file: ChartsFile, layer: String, stage: String, rows: Int, cols: Int, visited: Set<String>, compass: Bool, dots: [(stage: String, color: String)] = []) {
 		guard let l = file.layers[layer] else { return nil }
 		let keys = Array(l.glance?.keys.map { $0 } ?? l.rooms?.keys.map { $0 } ?? [])
 		let at = Dictionary(uniqueKeysWithValues: keys.map { k in (k, k.split(separator: ",").compactMap { Int($0) }) })
@@ -99,6 +99,13 @@ struct ChartImage: Equatable {
 			for (key, cells) in glance where seen.contains(key) {
 				let ox = (at[key]![0] - minX) * cols, oy = (at[key]![1] - minY) * rows
 				for (i, c) in cells.enumerated() { p.set(ox + i % cols, oy + i / cols, colors[c]) }
+			}
+			// 目的地の点（Web 版 drawGlanceMarks）：画面の真ん中に5点の四角と暗い縁。行っていない画面にも出す
+			for d in dots {
+				guard let q = at[d.stage] else { continue }
+				let x = (q[0] - minX) * cols + cols / 2 - 2, y = (q[1] - minY) * rows + rows / 2 - 2
+				p.fill(x - 1, y - 1, 7, 7, "#0a1418")
+				p.fill(x, y, 5, 5, d.color)
 			}
 			pixels = p
 			here = Frame(x: (now[0] - minX) * cols, y: (now[1] - minY) * rows, w: cols, h: rows)

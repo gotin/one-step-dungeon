@@ -18,8 +18,13 @@ final class TalkTests: XCTestCase {
 		return try JSONDecoder().decode(type, from: Data(contentsOf: url))
 	}
 
+	private func mark(_ id: String) -> Mark {
+		let p = id.split(separator: ":").map(String.init)
+		return Mark(layer: p[0], stage: p[1], label: "x", kind: "town")
+	}
+
 	private func talk(_ kind: Talk.Kind = .npc, marks: [String] = [], variants: [Talk.Variant] = [], show: [String] = [], hide: [String] = []) -> Talk {
-		Talk(kind: kind, name: "村人", lines: ["基本"], marks: marks, intro: [], variants: variants, showWhen: show, hideWhen: hide)
+		Talk(kind: kind, name: "村人", lines: ["基本"], marks: marks.map(mark), intro: [], variants: variants, showWhen: show, hideWhen: hide)
 	}
 
 	/// 5×5 の空の部屋の (2,2) に立って上を向く＝目の前は (1,2)
@@ -53,11 +58,11 @@ final class TalkTests: XCTestCase {
 
 	func test_版は成り立つうちの一番下() {
 		let t = talk(marks: ["field:1,1"], variants: [
-			.init(key: "G", lines: ["G の後"], marks: ["field:2,2"]),
+			.init(key: "G", lines: ["G の後"], marks: [mark("field:2,2")]),
 			.init(key: "N", lines: ["N の後"], marks: nil),
-			.init(key: "J", lines: [], marks: ["field:3,3"]),
+			.init(key: "J", lines: [], marks: [mark("field:3,3")]),
 		])
-		func at(_ keys: Set<String>) -> [[String]] { let s = Story(keys: keys); return [s.lines(of: t), s.marks(of: t)] }
+		func at(_ keys: Set<String>) -> [[String]] { let s = Story(keys: keys); return [s.lines(of: t), s.marks(of: t).map(\.id)] }
 		XCTAssertEqual(at([]), [["基本"], ["field:1,1"]])
 		XCTAssertEqual(at(["G"]), [["G の後"], ["field:2,2"]])
 		XCTAssertEqual(at(["G", "N"]), [["N の後"], ["field:2,2"]], "印を持たない版では上の印が残る")
@@ -87,7 +92,7 @@ final class TalkTests: XCTestCase {
 		for _ in 0..<6 { XCTAssertTrue(c.advance()) }
 		XCTAssertTrue(c.isLast)
 		XCTAssertFalse(c.advance(), "最後のページの次は閉じる")
-		story.knownMarks.formUnion(c.marks)
+		story.marks.commit(c.marks)
 		XCTAssertFalse(story.hasUnread(t))
 	}
 

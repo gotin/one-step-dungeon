@@ -6,6 +6,7 @@
 //   ・右の空きは2列：外側＝剣とその上に走る、内側＝道具を使うとその上に道具を替える
 //     （持っていない物のボタンは画面に出さない）
 //   ・右の空きの上の真ん中＝ポーズ（端に寄せると画面の角の丸みに掛かる）
+//   ・ポーズと走る・替えるのあいだ＝目的地の矢印（段18-2・押す物ではない）
 // 座標は SpriteKit のシーンと同じ（左下が原点・1＝1pt）。
 
 import CoreGraphics
@@ -39,6 +40,7 @@ struct ScreenLayout: Equatable {
 	let dpadButton: CGFloat
 	let dpadCenter: CGPoint
 	let buttons: [Button: Circle]
+	let markGuide: CGRect
 
 	init(size: CGSize, island: Island, inset: CGFloat, rows: Int, cols: Int) {
 		self.size = size
@@ -66,6 +68,8 @@ struct ScreenLayout: Equatable {
 			.switchTool: Circle(center: CGPoint(x: inner, y: high), radius: small),
 			.pause: Circle(center: CGPoint(x: right.midX, y: size.height - 34), radius: 22),
 		]
+		let w = min(140, right.width), h: CGFloat = 56
+		markGuide = CGRect(x: right.midX - w / 2, y: floor((high + small + size.height - 56 - h) / 2), width: w, height: h)
 	}
 
 	/// 指の下のボタン。当たりは見た目より広く取り（親指は的の縁を押しがち）、重なる所は近い方にする

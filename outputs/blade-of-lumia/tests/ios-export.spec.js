@@ -204,7 +204,14 @@ test('⑥ 会話が盤面の人・看板すべてにあり、元のデータと�
 		}
 	}
 	expect([people > 10, signs > 100, shops]).toEqual([true, true, 3]);
-	expect(out.talks.stages['field/7,14']['3,3'].marks).toEqual(['field:6,13']);
+	expect(out.talks.stages['field/7,14']['3,3'].marks.map((m) => [m.layer, m.stage])).toEqual([['field', '6,13']]);
+	// 教える目的地は名前と種類も渡す（段18-2）。種類の色・距離の段・村の印も Web 版の値
+	const taught = Object.values(out.talks.stages).flatMap((s) => Object.values(s)).flatMap((t) => [...t.marks, ...t.variants.flatMap((v) => v.marks ?? [])]);
+	expect(taught.length).toBeGreaterThan(5);
+	for (const m of taught) expect([!!m.label, !!out.talks.markColors[m.kind], !!out.map.layers[m.layer].stages[m.stage]], JSON.stringify(m)).toEqual([true, true, true]);
+	expect(out.talks.markColors.town).toBe('#60d0ff');
+	expect(out.talks.markBands.map((b) => [b.band, b.max])).toEqual([['here', 0], ['near', 2], ['mid', 6], ['far', 13], ['distant', null]]);
+	expect(out.talks.fieldMapMark).toEqual({ layer: 'field', stage: '7,14', label: 'はじまりの村', kind: 'town' });
 	for (const [k, i] of Object.entries(out.talks.icons)) {
 		expect(out.sprites.sprites[i.sprite], k).toBeTruthy();
 		expect(out.sprites.palettes[i.palette], k).toBeTruthy();

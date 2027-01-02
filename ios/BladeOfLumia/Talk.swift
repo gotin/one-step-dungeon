@@ -22,6 +22,10 @@ struct TalkFile: Decodable {
 		let h: Int
 	}
 	let icons: [String: Icon]
+	/// 目的地の印の種類の色・距離の段・地図を拾ったら立つ村の印（段18-2・Marks.swift）
+	let markColors: [String: String]
+	let markBands: [MarkGuide.Band]
+	let fieldMapMark: Mark
 	/// 画面 "層/列,行" → セル "行,列" → 会話
 	let stages: [String: [String: Talk]]
 }
@@ -34,13 +38,13 @@ struct Talk: Decodable {
 	struct Variant: Decodable {
 		let key: String
 		let lines: [String]
-		let marks: [String]?
+		let marks: [Mark]?
 	}
 	let kind: Kind
 	let name: String
 	let lines: [String]
-	/// 教える目的地（"層:列,行"）
-	let marks: [String]
+	/// 教える目的地
+	let marks: [Mark]
 	/// 遊び始めに向こうから話しかけてくるときだけ、後ろに足す台詞
 	let intro: [String]
 	let variants: [Variant]
@@ -53,8 +57,8 @@ struct Story {
 	/// 成り立っている条件のキー（ボスのタイル文字・"item:道具"・"flag:出来事"・"after"・"default"・"queen"）。
 	/// iPhone 版にはまだどれも無い＝空。ボス・道具を移す段で、手に入れたときに足す
 	var keys: Set<String> = []
-	/// 教わった目的地
-	var knownMarks: Set<String> = []
+	/// 教わった目的地と、選んでいる印
+	var marks = MapMarks()
 
 	func isPresent(_ t: Talk) -> Bool {
 		t.showWhen.allSatisfy(keys.contains) && !t.hideWhen.contains(where: keys.contains)
@@ -64,13 +68,13 @@ struct Story {
 		t.variants.last { keys.contains($0.key) && !$0.lines.isEmpty }?.lines ?? t.lines
 	}
 
-	func marks(of t: Talk) -> [String] {
+	func marks(of t: Talk) -> [Mark] {
 		t.variants.last { keys.contains($0.key) && $0.marks != nil }?.marks ?? t.marks
 	}
 
 	/// まだ教わっていない目的地を教えてくれるか（吹き出し・光を出すか）
 	func hasUnread(_ t: Talk) -> Bool {
-		isPresent(t) && marks(of: t).contains { !knownMarks.contains($0) }
+		isPresent(t) && marks(of: t).contains { !marks.known.contains($0.id) }
 	}
 }
 
@@ -96,7 +100,7 @@ struct Conversation {
 	let name: String
 	let pages: [String]
 	/// 読み終えたら覚える目的地
-	let marks: [String]
+	let marks: [Mark]
 	private(set) var index = 0
 
 	init(_ t: Talk, story: Story, withIntro: Bool = false) {

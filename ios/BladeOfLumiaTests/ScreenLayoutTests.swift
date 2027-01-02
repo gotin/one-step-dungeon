@@ -57,7 +57,7 @@ final class ScreenLayoutTests: XCTestCase {
 		each { name, l, island, inset, corner in
 			var items = dpad(l).enumerated().map { ("十字キー\($0.offset)", $0.element) }
 			items += ScreenLayout.Button.allCases.map { ("\($0)", l.buttons[$0]!.rect) }
-			items += [("盤面", l.board)]
+			items += [("盤面", l.board), ("目的地の矢印", l.markGuide)]
 			for n in [3, 15, 16, allHearts] {
 				let all = items + [("体力\(n)", status(l, hearts: n))]
 				let safe = CGRect(x: island == .left ? inset : 0, y: 0, width: l.size.width - (island == .none ? 0 : inset), height: l.size.height)

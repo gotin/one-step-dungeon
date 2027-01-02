@@ -109,6 +109,22 @@ final class PauseTests: XCTestCase {
 		}
 	}
 
+	func test_目的地の一覧が地図の右に収まる() throws {
+		let map = try load(MapFile.self, "map"), file = try load(ChartsFile.self, "maps")
+		let field = try XCTUnwrap(ChartImage(file, layer: "field", stage: map.startPos.stage, rows: 10, cols: 12, visited: [], compass: false))
+		XCTAssertNotNil(map.layers["field"])
+		for (size, inset) in phones {
+			let l = PauseLayout(size: size, inset: inset, toolCount: 0), px: CGFloat = size.width == 667 ? 2 : 3
+			let k = l.chartScale(field.pixels.width, field.pixels.height, screenScale: px)
+			let area = l.markList(chartRight: l.content.minX + 2 + CGFloat(field.pixels.width) * k)
+			XCTAssertTrue(l.content.contains(area), "\(size)")
+			// いちばん長い名前（11文字）と点と矢印が入る幅
+			XCTAssertGreaterThanOrEqual(area.width, 185, "\(size)")
+			XCTAssertGreaterThanOrEqual(l.markRows, 5, "\(size)")
+			XCTAssertLessThanOrEqual(CGFloat(l.markRows) * PauseLayout.markRow, area.height, "\(size)")
+		}
+	}
+
 	func test_地図を見ている間は道具を押せない() {
 		let l = PauseLayout(size: phones[3].size, inset: phones[3].inset, toolCount: 2)
 		XCTAssertEqual(l.hit(CGPoint(x: l.slots[0].midX, y: l.slots[0].midY), tab: .map), .nothing)

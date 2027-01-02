@@ -7,6 +7,7 @@ import { statefulTileClosed, lavaCooledAt, SUNK_ROW } from './passable.js';
 import { makeStoneEl, stoneSpriteOf } from './render-chars.js';
 import { ITEM_META, EQUIP_META, SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, BOOMERANG_TIERS, HEART_PIECES_PER_HEART, EMBLEMS_FOR_AURA, SCROLLS_FOR_SPIN, SCROLLS_FOR_WIDE_SPIN, ITEM_STACK_MAX, ownsItem, addStack, stackCount, isStackFull } from '../shared/items.js';
 import { NPC_SPRITE_MAP } from '../shared/npcs.js';
+import { FIELD_MAP_MARK } from '../shared/marks.js';
 import { lavaSkinAt } from '../shared/tile-skins.js';
 import { carriedGain } from './carry-over.js';
 import { ENEMY_META } from '../shared/enemies.js';
@@ -1138,7 +1139,7 @@ export function createPlayer(deps) {
 			pulse(isField ? '{{map}} ルミア地方の地図を手に入れた！' : '{{map}} ダンジョンの地図を手に入れた！');
 			// キュー17-10b＝町は目的地マークを持たない＝地図を拾った時点で村の印を直接立てる
 			// （会話を介さない＝commitDialogMarks とは別経路。deps.grantMark は shared/marks.js addMark の薄い包み）。
-			if (isField) deps.grantMark?.({ layer: 'field', stage: '7,14', label: 'はじまりの村', kind: 'town' });
+			if (isField) deps.grantMark?.({ ...FIELD_MAP_MARK });
 		} else if (tile === TILE.ITEM_COMPASS) {
 			player.dungeonItems[getCurrentLayer()].hasCompass = true;
 			playSound('item'); pulse('{{compass}} コンパスを手に入れた！');
