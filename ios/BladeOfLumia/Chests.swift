@@ -7,7 +7,7 @@
 //   ・盾は押さなくても効く＝飛んでくる物を正面で受けると防ぐ。剣を構えている間は効かない。体当たりは防げない
 // 中身は chests.json（書き出し）から読む。iPhone 版にまだ無い道具の宝箱（ready = false）は開けずに残す
 // ＝道具を移した段で、書き出しの側を直せば開くようになる。
-// まだ移していない物：打ち返す盾（鉄・ミラー）・全滅のほかの条件（スイッチ・笛・灯す・石など）・音・セーブ。
+// まだ移していない物：打ち返す盾（鉄・ミラー）・残りの条件（笛・灯す・石など）・音。
 
 import Foundation
 
@@ -32,6 +32,8 @@ struct ChestsFile: Decodable {
 	let stages: [String: [String: Chest]]
 	/// 敵がすべて居なくなると現れる物のセル。移していない敵が居る部屋は入っていない（すぐ現れてしまうため）
 	let killAll: [String: [String]]
+	/// スイッチが入ると現れる物のセル → そのスイッチのセル（段21）
+	var switchOn: [String: [String: String]] = [:]
 
 	/// 勇者が今いるセルの、まだ開けていない宝箱
 	func chest(under w: Walker, in stageId: String, opened: Set<String>) -> (key: String, chest: Chest)? {
@@ -43,6 +45,11 @@ struct ChestsFile: Decodable {
 	/// 敵の残りを見て、いま新しく現れる物のセル
 	func appearing(in stageId: String, enemiesLeft: Int, appeared: Set<String>) -> [String] {
 		enemiesLeft == 0 ? (killAll[stageId] ?? []).filter { !appeared.contains($0) } : []
+	}
+
+	/// 入になっているスイッチを見て、いま新しく現れる物のセル
+	func appearing(in stageId: String, on: Set<String>, appeared: Set<String>) -> [String] {
+		(switchOn[stageId] ?? [:]).filter { on.contains($0.value) && !appeared.contains($0.key) }.keys.sorted()
 	}
 }
 
