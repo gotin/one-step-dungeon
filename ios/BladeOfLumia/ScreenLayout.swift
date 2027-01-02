@@ -4,14 +4,15 @@
 //   ・盤面は真ん中に固定せず、島を除いた左右の空きが同じ幅になる所へ寄せる
 //   ・空きが狭い機種（島の無い小さい iPhone）では、ボタンが押せる大きさになるまで盤面を縮める
 //   ・右の空きは2列：外側＝剣とその上に走る、内側＝道具を使うとその上に道具を替える
-//     （道具はまだ移していない＝場所だけ先に決めておく。無いボタンは画面に出さない）
+//     （持っていない物のボタンは画面に出さない）
+//   ・右の空きの上の真ん中＝ポーズ（端に寄せると画面の角の丸みに掛かる）
 // 座標は SpriteKit のシーンと同じ（左下が原点・1＝1pt）。
 
 import CoreGraphics
 
 struct ScreenLayout: Equatable {
 	enum Island { case none, left, right }
-	enum Button: CaseIterable { case sword, dash, useTool, switchTool }
+	enum Button: CaseIterable { case sword, dash, useTool, switchTool, pause }
 	struct Circle: Equatable {
 		let center: CGPoint
 		let radius: CGFloat
@@ -63,6 +64,7 @@ struct ScreenLayout: Equatable {
 			.dash: Circle(center: CGPoint(x: outer, y: high), radius: small),
 			.useTool: Circle(center: CGPoint(x: inner, y: low), radius: small),
 			.switchTool: Circle(center: CGPoint(x: inner, y: high), radius: small),
+			.pause: Circle(center: CGPoint(x: right.midX, y: size.height - 34), radius: 22),
 		]
 	}
 

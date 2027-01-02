@@ -53,6 +53,8 @@ struct CombatRules: Decodable {
 	struct ArmorTier: Decodable {
 		let name: String
 		let def: Int
+		let sprite: String
+		let pal: String
 	}
 	struct ShieldTier: Decodable {
 		let name: String
