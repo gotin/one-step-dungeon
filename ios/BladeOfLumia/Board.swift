@@ -69,7 +69,7 @@ final class BoardNode: SKNode {
 	/// セル（"行,列"）ごとの物の絵（段6：切った茂みを消す）
 	private var objNodes: [String: SKSpriteNode] = [:]
 
-	/// cleared＝切った茂み・拾った床の物・今は居ない人のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
+	/// cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
 	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = []) {
 		rows = stage.rows
 		cols = stage.cols
