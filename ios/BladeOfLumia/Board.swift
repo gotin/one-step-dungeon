@@ -1,0 +1,166 @@
+// 段3：1画面の盤面を描く。何を描くかは cells.json（Web 版の describeCell の答えを写した物）が決める
+// ＝ここは「下から順に重ねる」だけを持つ（game/render-board.js と同じ順）。
+//   ① セルの平色（base）
+//   ② 下地：連結部品（groundConnect・不透明なら fill で塗ってから）か、地面の絵（ground）
+//   ③ 物：連結部品（objConnect＝橋・家・柵・壁・穴・空）と、物の絵（obj）
+// 敵・プレイヤーは cells.json に入っていない（実体として別に描く）。
+
+import SpriteKit
+
+struct CellsFile: Decodable {
+	struct Part: Decodable {
+		let sprite: String
+		let palette: String
+		let flipX: Bool
+		init(from decoder: Decoder) throws {
+			var c = try decoder.unkeyedContainer()
+			sprite = try c.decode(String.self)
+			palette = try c.decode(String.self)
+			flipX = (try? c.decode(Int.self)) == 1
+		}
+	}
+	struct Connect: Decodable {
+		let sprs: [Part]
+		let fill: String?
+	}
+	struct Look: Decodable {
+		let base: String?
+		let ground: Part?
+		let groundConnect: Connect?
+		let objConnect: Connect?
+		let obj: Part?
+		let stateful: Int
+		/// 物の絵で回すコマの並び。無ければ全コマ・1つなら静止（状態で絵が決まる物＝書き出しが決める）
+		let objFrames: [Int]?
+	}
+	struct Stage: Decodable {
+		let rows: Int
+		let cols: Int
+		let cells: [[Int]]
+	}
+	let looks: [Look]
+	let stages: [String: Stage]
+
+	static func load(bundle: Bundle = .main) throws -> CellsFile {
+		guard let url = bundle.url(forResource: "cells", withExtension: "json") else {
+			throw NSError(domain: "CellsFile", code: 1, userInfo: [NSLocalizedDescriptionKey: "cells.json が無い（書き出しを回したか）"])
+		}
+		return try JSONDecoder().decode(CellsFile.self, from: Data(contentsOf: url))
+	}
+}
+
+extension SKColor {
+	static func css(_ s: String?) -> SKColor {
+		let c = RGBA.parse(s)
+		guard c.a > 0 else { return .clear }
+		let a = CGFloat(c.a) / 255
+		// RGBA は乗算済み＝元の色へ戻す
+		return SKColor(red: CGFloat(c.r) / 255 / a, green: CGFloat(c.g) / 255 / a, blue: CGFloat(c.b) / 255 / a, alpha: a)
+	}
+}
+
+/// 1画面の盤面。左上が (row 0, col 0)。ノードの原点は盤面の左下。
+final class BoardNode: SKNode {
+	let rows: Int
+	let cols: Int
+	let cell: CGFloat
+	/// 動く絵（木・人）。コマはシーンの時計（GameScene.animFrame）が setAnimFrame で送る
+	/// ＝勇者と同じ1つの時計で回す（Web 版 shared/sprites.js startAnimLoop は盤面も勇者も1つの animFrame）
+	private var animated: [(node: SKSpriteNode, part: CellsFile.Part, frames: [Int])] = []
+	private weak var atlas: SpriteAtlas?
+	/// セル（"行,列"）ごとの物の絵（段6：切った茂みを消す）
+	private var objNodes: [String: SKSpriteNode] = [:]
+	/// 始めは描かなかった物の絵（段16：条件がそろうと現れる宝箱・入口）
+	private var skipped: [String: (part: CellsFile.Part, frames: [Int]?, z: CGFloat)] = [:]
+
+	/// cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
+	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = []) {
+		rows = stage.rows
+		cols = stage.cols
+		self.cell = cell
+		self.atlas = atlas
+		super.init()
+		for r in 0..<rows {
+			for c in 0..<cols {
+				draw(looks[stage.cells[r][c]], r: r, c: c, atlas: atlas, skipObj: cleared.contains("\(r),\(c)"))
+			}
+		}
+	}
+
+	/// 動く絵のコマを揃える（0〜11 で回る時計の値＝絵のコマ数で割った余りを描く）
+	func setAnimFrame(_ frame: Int) {
+		guard let atlas else { return }
+		for (node, p, frames) in animated {
+			node.texture = atlas.texture(p.sprite, palette: p.palette, frame: frames[frame % frames.count], flipX: p.flipX)
+		}
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	/// セル (r, c) の中心（盤面ノードの座標）
+	func center(r: CGFloat, c: CGFloat) -> CGPoint {
+		point(r: r + 0.5, c: c + 0.5)
+	}
+
+	/// セル単位の位置（行 r・列 c＝左上が 0,0・下向きに増える）を盤面ノードの座標へ
+	func point(r: CGFloat, c: CGFloat) -> CGPoint {
+		CGPoint(x: c * cell, y: (CGFloat(rows) - r) * cell)
+	}
+
+	func objNode(r: Int, c: Int) -> SKSpriteNode? { objNodes["\(r),\(c)"] }
+
+	/// セル (r, c) の物の絵を消す（切った茂み・拾った床の物）
+	func removeObj(r: Int, c: Int) {
+		guard let n = objNodes.removeValue(forKey: "\(r),\(c)") else { return }
+		n.removeFromParent()
+		animated.removeAll { $0.node === n }
+	}
+
+	/// 描かずにおいた物の絵を出す（全滅で現れた宝箱・入口）
+	func revealObj(r: Int, c: Int) {
+		guard let atlas, let s = skipped.removeValue(forKey: "\(r),\(c)") else { return }
+		objNodes["\(r),\(c)"] = addSprite(s.part, frames: s.frames, at: center(r: CGFloat(r), c: CGFloat(c)), z: s.z, atlas: atlas)
+	}
+
+	private func addSprite(_ p: CellsFile.Part, frames: [Int]? = nil, at pos: CGPoint, z: CGFloat, atlas: SpriteAtlas) -> SKSpriteNode? {
+		let frames = frames ?? Array(0..<(atlas.frameCount(p.sprite) ?? 1))
+		guard let tex = atlas.texture(p.sprite, palette: p.palette, frame: frames.first ?? 0, flipX: p.flipX),
+			  let size = atlas.size(p.sprite) else { return nil }
+		let n = SKSpriteNode(texture: tex)
+		// 32 ドット＝1 セル。大きい絵（64・96 ドット）は同じ倍率のままセルの中心に置く
+		n.size = CGSize(width: size.width / 32 * cell, height: size.height / 32 * cell)
+		n.position = pos
+		n.zPosition = z
+		addChild(n)
+		if frames.count > 1 { animated.append((n, p, frames)) }
+		return n
+	}
+
+	private func draw(_ look: CellsFile.Look, r: Int, c: Int, atlas: SpriteAtlas, skipObj: Bool) {
+		let pos = center(r: CGFloat(r), c: CGFloat(c))
+		var z: CGFloat = 0
+		func rect(_ color: String?) {
+			let n = SKSpriteNode(color: .css(color), size: CGSize(width: cell, height: cell))
+			n.position = pos
+			n.zPosition = z
+			z += 1
+			addChild(n)
+		}
+		@discardableResult
+		func sprite(_ p: CellsFile.Part, frames: [Int]? = nil) -> SKSpriteNode? {
+			defer { z += 1 }
+			return addSprite(p, frames: frames, at: pos, z: z, atlas: atlas)
+		}
+		func connect(_ conn: CellsFile.Connect) {
+			if let fill = conn.fill { rect(fill) }
+			for p in conn.sprs { sprite(p) }
+		}
+
+		rect(look.base)
+		if let gc = look.groundConnect { connect(gc) } else if let g = look.ground { sprite(g) }
+		if let oc = look.objConnect { connect(oc) }
+		if let o = look.obj {
+			if skipObj { skipped["\(r),\(c)"] = (o, look.objFrames, z) } else { objNodes["\(r),\(c)"] = sprite(o, frames: look.objFrames) }
+		}
+	}
+}

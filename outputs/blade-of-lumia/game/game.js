@@ -24,7 +24,7 @@ import {
 	MAP_JSON_URL, SAVE_KEY, CLEARED_KEY, DIR_DELTA,
 	SWORD_REACH, SWORD_COOLDOWN_MS, STONE_PUSH_COOLDOWN_MS,
 	DARK_TOWER_EXIT_ID, CANDLE_FLAME_MAX, RESPAWN_MOVES,
-	ATTACK_POSE_MS,
+	ATTACK_POSE_MS, FLOOR_DROP_LIFE_MS, DROP_OFFSETS,
 } from './constants.js';
 import { applyCarry, readCarry } from './carry-over.js';
 // ── セーブ/ロードの純粋変換ロジック（Phase 0-2 Step 1b: save.js へ切り出し）──
@@ -1261,6 +1261,7 @@ const { checkStoneOnSwitch, evaluateConditions, refreshGates } = createCondition
 		openShop:    (sd, posKey) => fx.openShop(sd, posKey),
 		startDialog: (r, c, t) => fx.startDialog(r, c, t),
 		hasCleared,
+		getHeroSpriteName, getHeroPalName,   // 下向きの構えで拳を剣の上に重ねる（combat.js drawSwordHeld）
 		isShieldBlockingDir:   (dx, dy) => fx.isShieldBlockingDir(dx, dy),
 		showShieldBlockEffect: (x, y) => fx.showShieldBlockEffect(x, y),
 		// Phase 5.5k k-4: 盾騎士の正面ブロックはプレイヤーを1歩弾き返す＝押した先の
@@ -1831,7 +1832,6 @@ function reattachFloorDrops() {
 }
 
 // 重複座標を隣接マスにずらす（最大8方向探索）。
-const DROP_OFFSETS = [[0,0],[0,1],[1,0],[0,-1],[-1,0],[1,1],[-1,-1],[1,-1],[-1,1]];
 // lifeMs＝消えるまでの時間（既定 5 秒）。テスト層の置きっぱなし（applyTestSetup）は Infinity。
 function spawnFloorDrop(r, c, type, lifeMs = FLOOR_DROP_LIFE_MS) {
 	// 占有されていない座標を探す
@@ -1849,7 +1849,6 @@ function spawnFloorDrop(r, c, type, lifeMs = FLOOR_DROP_LIFE_MS) {
 	const drop = { r: dr, c: dc, type, until: gameNow() + lifeMs, el, cellPx: getCellPx() };
 	activeFloorDrops.push(drop);
 }
-const FLOOR_DROP_LIFE_MS = 5000;
 
 // キュー90: テスト層の画面だけ＝入るたびに落とし物を床に置き、プレイヤーの状態を揃える
 // （落とし物を拾った音の試し場＝敵を倒す運と、プレビューは無敵で HP が減らない、を外す）。

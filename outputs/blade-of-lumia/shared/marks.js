@@ -25,6 +25,9 @@ export const MARK_KINDS = {
 };
 export const DEFAULT_MARK_KIND = 'other';
 
+// field の地図を拾った瞬間に立てる村の印（キュー17-10b）。iPhone 版の書き出しも同じ物を読む。
+export const FIELD_MAP_MARK = { layer: 'field', stage: '7,14', label: 'はじまりの村', kind: 'town' };
+
 // 画面キー（"x,y"）の形。ここを通らない文字列は捨てる＝データの書き間違いが
 // 「無言で1件も出ない」ではなく **検査で赤くなる**（tests 側が同じ関数を通す）。
 const STAGE_KEY_RE = /^-?\d+,-?\d+$/;
