@@ -2,6 +2,7 @@
 // 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン。
 // 剣は始めは持っていない＝開始の画面に落ちている木の剣を拾うと振れる（段9・FloorItems.swift）。
 // 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
+// 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
 // 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
 
 import SpriteKit
@@ -64,6 +65,11 @@ final class GameScene: SKScene {
 	private var swordLabel: SKLabelNode?
 	private let talkHaptic = UISelectionFeedbackGenerator()
 
+	// MARK: 段14 入口
+	private var enters: EntersFile?
+	/// この時刻（gameMs）までは入口に入らない（入口から着いた直後）
+	private var entersClosedUntil = 0
+
 	// MARK: 段10 落とし物
 	private var drops = FloorDrops()
 	private var dropNodes: [Int: DropNode] = [:]
@@ -104,6 +110,7 @@ final class GameScene: SKScene {
 			rules = try Self.decode(WalkRules.self, "rules")
 			combat = try Self.decode(CombatRules.self, "combat")
 			talkFile = try Self.decode(TalkFile.self, "talks")
+			enters = try Self.decode(EntersFile.self, "enters")
 		} catch {
 			showError(error.localizedDescription)
 			return
@@ -266,8 +273,8 @@ final class GameScene: SKScene {
 		board?.removeFromParent()
 		// セルの大きさは整数の点にそろえる（端数で拡大するとセルの境目に下地がにじむ）
 		let cell = floor(min(size.height / CGFloat(stage.rows), size.width / CGFloat(stage.cols)))
-		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, 
-						  cleared: openCells.union(pickedItems[stageId] ?? []))
+		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell,
+						  cleared: openCells.union(pickedItems[stageId] ?? []).union(enters?.hiddenCells(in: stageId) ?? []))
 		let boardW = cell * CGFloat(stage.cols)
 		b.position = CGPoint(x: floor((size.width - boardW) / 2), y: floor((size.height - cell * CGFloat(stage.rows)) / 2))
 		addChild(b)
@@ -458,29 +465,45 @@ final class GameScene: SKScene {
 		guard let map, let rules, let w = walker, let layer = map.layers[layerName] else { return }
 		switch StageTravel(layer: layer, rules: rules).resolve(stageKey: stageKey, walker: w) {
 		case nil:
-			return
+			enterIfOnEntrance(w)
 		case let .pushBack(x2, y2):
 			walker?.x2 = x2
 			walker?.y2 = y2
 			placeHero(animated: false)
 		case let .move(next, x2, y2):
-			guard let dest = layer.stages[next] else { return }
-			isTransitioning = true
-			// 画面の外へ半マス出る歩きを見せてから切り替える（Web 版の 100ms と同じ）
-			run(.wait(forDuration: 0.1)) { [weak self] in
-				guard let self else { return }
-				// 切った茂みが戻る部屋（Web 版 regrowBushes）は、出たら戻す
-				if layer.stages[self.stageKey]?.regrowBushes == true { self.cutBushes[self.stageId] = nil }
-				self.stageKey = next
-				self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: w.dir)
-				self.walker?.cleared = self.openCells
-				if let combat = self.combat {
-					self.defeats.moved(to: self.stageId, isField: self.layerName == "field", respawnMoves: combat.respawnMoves)
-				}
-				self.enterField()
-				self.buildBoard()
-				self.isTransitioning = false
+			move(toLayer: layerName, stage: next, x2: x2, y2: y2)
+		}
+	}
+
+	/// 入口の上に居れば、対になる入口へ移る
+	private func enterIfOnEntrance(_ w: Walker) {
+		guard let enters, let d = enters.destination(under: w, in: stageId, now: gameMs, closedUntil: entersClosedUntil) else { return }
+		move(toLayer: d.layer, stage: d.stage, x2: d.col * 2, y2: d.row * 2) { [weak self] in
+			guard let self else { return }
+			self.entersClosedUntil = self.gameMs + enters.cooldownMs
+		}
+	}
+
+	/// 別の画面へ切り替える（画面の端・入口の共通。Web 版 enterStage の移した範囲）
+	private func move(toLayer nextLayer: String, stage next: String, x2: Int, y2: Int, arrived: (() -> Void)? = nil) {
+		guard let map, let rules, let dir = walker?.dir, let dest = map.layers[nextLayer]?.stages[next] else { return }
+		isTransitioning = true
+		// 画面の外へ半マス出る・入口に乗る歩きを見せてから切り替える（Web 版の 100ms と同じ）
+		run(.wait(forDuration: 0.1)) { [weak self] in
+			guard let self else { return }
+			// 切った茂みが戻る部屋（Web 版 regrowBushes）は、出たら戻す
+			if self.walker?.stage.regrowBushes == true { self.cutBushes[self.stageId] = nil }
+			self.layerName = nextLayer
+			self.stageKey = next
+			self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: dir)
+			self.walker?.cleared = self.openCells
+			if let combat = self.combat {
+				self.defeats.moved(to: self.stageId, isField: self.layerName == "field", respawnMoves: combat.respawnMoves)
 			}
+			self.enterField()
+			self.buildBoard()
+			self.isTransitioning = false
+			arrived?()
 		}
 	}
 

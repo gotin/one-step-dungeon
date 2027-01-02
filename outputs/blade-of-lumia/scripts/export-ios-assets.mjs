@@ -15,6 +15,8 @@
 //                    間合いと時間・無敵時間・勇者の始めの体力・剣のティアの攻撃力。Swift に数値を写さない。
 //   ⑥ talks.json … 人・看板・石碑・店の会話（段13）。「版」の並び（優先順）は配列で渡す
 //                    ＝Swift の辞書は JSON のキーの順を持たないため。どの版が成り立つかは iPhone 版が見る。
+//   ⑦ enters.json … 入口（'>'）の行き先と、条件がそろうまで見えない物のセル（段14）。行き先は
+//                    shared/exits.js が解決した答え＝id の対応づけを Swift へ移さない。
 //   ③ sprites.json … 絵（SPRITES）とパレット（PAL）。フレームはパレット番号の格子を
 //                    1文字ずつ（0-9a-z＝36 色まで）並べた文字列にする。iPhone 版は起動時に
 //                    これから SKTexture を作る（画像にしない＝パレット違いを同じ格子に当てられる）。
@@ -36,6 +38,7 @@ import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { variantOptions, readEntryVariants } from '../shared/dialog-variants.js';
 import { normalizeDialogMarks, markId } from '../shared/marks.js';
+import { buildExitRegistry, resolveExit } from '../shared/exits.js';
 import { UI_ICON, iconInk } from '../shared/ui-icons.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
@@ -244,6 +247,29 @@ const rules = {
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 };
 console.log(write('rules.json', rules));
+// ── ⑦ 入口 ────────────────────────────────────────────────────
+// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。条件の仕組みは iPhone 版にまだ無い＝ずっと隠れる。
+// 穴・床に付いた条件は「橋が架かる」などで、始めの見た目は変わらない＝ここに入れない
+const APPEARING_TILES = new Set([TILE.MAP_ENTER, TILE.CHEST, TILE.KEY]);
+const registry = buildExitRegistry(map);
+const enterStages = {};
+const hidden = {};
+for (const [layerKey, layer] of Object.entries(map.layers)) {
+	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
+		const id = `${layerKey}/${stageKey}`;
+		const tileAt = (key) => { const [r, c] = key.split(',').map(Number); return st.tiles[r]?.[c]; };
+		// データだけ残っていて '>' が無いセルと、行き先の無い入口（着くだけ）は、Web 版でも動かない
+		for (const key of Object.keys(st.mapEnters ?? {})) {
+			const to = resolveExit(map, layerKey, stageKey, key, registry)?.resolved;
+			if (tileAt(key) !== TILE.MAP_ENTER || !to) continue;
+			(enterStages[id] ??= {})[key] = { layer: to.layer, stage: to.stage, row: to.row, col: to.col };
+		}
+		const cells = Object.keys(st.showConditions ?? {}).filter((key) => APPEARING_TILES.has(tileAt(key)));
+		if (cells.length) hidden[id] = cells;
+	}
+}
+// cooldownMs＝着いた直後に入り直さない時間（game/game.js mapEnterCooldownUntil の 1500。export されていない∴ spec で突き合わせる）
+console.log(write('enters.json', { version: 1, cooldownMs: 1500, stages: enterStages, hidden }));
 // ── ⑤ 戦いの数値 ──────────────────────────────────────────────
 const enemies = {};
 for (const t of IOS_ENEMIES) {

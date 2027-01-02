@@ -14,6 +14,7 @@
 //   歯の確認（2027-01-01）：格子の番号を1つずらす → ① 赤／敵・プレイヤーを盤面に混ぜる → ② 赤
 //   ⑤: 戦いの数値（combat.json）が ENEMY_META・constants.js・game.js の初期体力と同じ・その絵も入っている（段7）
 //   ⑥: 会話（talks.json）が盤面の人・看板すべてにあり、台詞・版の並び・本文の絵が元のデータと同じ（段13）
+//   ⑦: 入口（enters.json）の行き先と、条件がそろうまで見えない物のセルが元のデータと同じ（段14）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -40,7 +41,7 @@ test.beforeAll(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
 	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
 	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
-	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json') };
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json'), enters: read('enters.json') };
 	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
 	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
 	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
@@ -200,4 +201,37 @@ test('⑥ 会話が盤面の人・看板すべてにあり、元のデータと�
 		expect(out.sprites.palettes[i.palette], k).toBeTruthy();
 	}
 	expect(out.sprites.sprites.markBubble).toBeTruthy();
+});
+
+test('⑦ 入口の行き先と隠れている物が元のデータと同じ', () => {
+	// id → 場所。同じ id が2つあると行き先が決まらない
+	const where = {};
+	for (const [layer, l] of Object.entries(out.map.layers)) {
+		for (const [stage, st] of Object.entries(l.stages)) {
+			for (const [key, e] of Object.entries(st.mapEnters ?? {})) {
+				if (!e.id) continue;
+				expect(where[e.id], `id の重なり ${e.id}`).toBeUndefined();
+				const [row, col] = key.split(',').map(Number);
+				where[e.id] = { layer, stage, row, col };
+			}
+		}
+	}
+	let enters = 0, hidden = 0;
+	for (const [layer, l] of Object.entries(out.map.layers)) {
+		for (const [stage, st] of Object.entries(l.stages)) {
+			const id = `${layer}/${stage}`;
+			const wantEnters = {}, wantHidden = [];
+			st.tiles.forEach((row, r) => row.forEach((t, c) => {
+				const key = `${r},${c}`;
+				const dest = where[st.mapEnters?.[key]?.destId];
+				if (t === '>' && dest) { wantEnters[key] = dest; enters++; }
+				if (['>', 'B', 'K'].includes(t) && st.showConditions?.[key]) { wantHidden.push(key); hidden++; }
+			}));
+			expect(out.enters.stages[id] ?? {}, id).toEqual(wantEnters);
+			expect([...(out.enters.hidden[id] ?? [])].sort(), id).toEqual(wantHidden.sort());
+		}
+	}
+	expect([enters > 40, hidden > 100]).toEqual([true, true]);
+	const src = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8');
+	expect(src).toContain(`mapEnterCooldownUntil = gameNow() + ${out.enters.cooldownMs};`);
 });
