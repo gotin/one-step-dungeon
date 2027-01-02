@@ -93,6 +93,16 @@ struct HalfPos: Equatable {
 	}
 }
 
+/// 歩く・走るの速さ（1歩＝半マスにかける秒数）
+enum Pace {
+	/// Web 版の1刻み（TICK_MS 120ms）に1歩
+	static let walk = 0.12
+	/// 走っている間は1刻みに2歩（Web 版 DASH_SPEED）。止まれる位置は変わらない＝半マスごとに壁・床・入口を見る
+	static let dash = walk / 2
+
+	static func step(dashing: Bool) -> Double { dashing ? dash : walk }
+}
+
 struct Walker {
 	/// 位置は半マス単位（x2 = 列 × 2）。セルの中央＝偶数・半セル＝奇数
 	var x2: Int

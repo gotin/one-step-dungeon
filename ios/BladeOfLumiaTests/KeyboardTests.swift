@@ -56,4 +56,20 @@ final class KeyboardTests: XCTestCase {
 		XCTAssertNil(k.change(.keyQ, pressed: true))
 		XCTAssertEqual(k.current, .left)
 	}
+
+	func test_シフトを押している間だけ走る() {
+		var k = KeyState()
+		XCTAssertFalse(k.dashing)
+		XCTAssertNil(k.change(.leftShift, pressed: true))
+		_ = k.change(.rightShift, pressed: true)
+		_ = k.change(.leftShift, pressed: false)
+		XCTAssertTrue(k.dashing, "片方がまだ押されている")
+		XCTAssertNil(k.current, "走るキーだけでは歩かない")
+		_ = k.change(.rightShift, pressed: false)
+		XCTAssertFalse(k.dashing)
+		_ = k.change(.leftShift, pressed: true)
+		k.releaseAll()
+		XCTAssertFalse(k.dashing)
+		XCTAssertEqual(Pace.step(dashing: true) * 2, Pace.step(dashing: false), "走ると2倍の速さ")
+	}
 }

@@ -29,8 +29,18 @@ final class GameScene: SKScene {
 	private var styleButton: SKLabelNode?
 	private var touchOwners: [ObjectIdentifier: MoveControl] = [:]
 
-	/// 1歩（半マス）にかかる時間＝Web 版の TICK_MS 120ms
-	private let stepSeconds: TimeInterval = 0.12
+	// MARK: 走るボタン（試し・2027-01-02 ユーザー「右側のどこかにおくだけでもいい？試してみる価値はありそう」）
+	// 押している間だけ走る。試しのあいだは最初から使える＝残すと決まったら、疾風の靴を持つまで隠す（Web 版と同じ）
+	private var dashButton: SKShapeNode?
+	private var dashTouches: Set<ObjectIdentifier> = []
+	private var isDashing: Bool {
+		#if DEBUG
+		if UserDefaults.standard.bool(forKey: "autoDash") { return true }
+		#endif
+		return !dashTouches.isEmpty || keyboard?.dashing == true
+	}
+	/// 1歩（半マス）にかかる時間
+	private var stepSeconds: TimeInterval { Pace.step(dashing: isDashing) }
 	private var lastStepAt: TimeInterval = 0
 	/// 動く絵の時計（Web 版 startAnimLoop＝400ms ごとに 0〜11 を回す）。勇者も盤面もこの1つで回す
 	///   ＝止まっていても勇者は2コマで動く（段4では1歩ごとにコマを替えていた＝移植もれ・2027-01-01 ユーザー指摘）
@@ -167,6 +177,7 @@ final class GameScene: SKScene {
 	///   -dropAlways YES         … 敵と茂みから必ず落ちる（ルピーとハートを交互に。heart / rupee と書けばその1種類だけ）
 	///   -hp 体力                … その体力で始める（ハート半分＝1）
 	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
+	///   -autoDash YES           … 走るボタンを押し続ける
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
@@ -266,6 +277,24 @@ final class GameScene: SKScene {
 		swordButton = sb
 		swordTouches.removeAll()
 		updateSwordButton()
+
+		// 走るボタン＝剣のボタンのすぐ上（同じ右の親指）。剣より小さくして押し間違いを減らす
+		let dashRadius = radius * 0.75
+		let db = SKShapeNode(circleOfRadius: dashRadius)
+		db.fillColor = SKColor(white: 1, alpha: 0.12)
+		db.strokeColor = SKColor(white: 1, alpha: 0.4)
+		db.lineWidth = 2
+		db.position = CGPoint(x: sb.position.x, y: sb.position.y + radius + dashRadius + 18)
+		db.zPosition = 200
+		let dashLabel = SKLabelNode(text: "走る")
+		dashLabel.fontName = "HiraginoSans-W6"
+		dashLabel.fontSize = dashRadius * 0.5
+		dashLabel.fontColor = SKColor(white: 1, alpha: 0.8)
+		dashLabel.verticalAlignmentMode = .center
+		db.addChild(dashLabel)
+		addChild(db)
+		dashButton = db
+		dashTouches.removeAll()
 
 		// 知らせ（Web 版 #msg-bar）は盤面の下の端に重ねる
 		let bar = MessageBar(atlas: atlas)
@@ -892,11 +921,12 @@ final class GameScene: SKScene {
 		}
 	}
 
-	private func swordButtonHit(_ p: CGPoint) -> Bool {
-		guard let sb = swordButton else { return false }
-		let r = sb.frame.width / 2
+	private func swordButtonHit(_ p: CGPoint) -> Bool { hit(swordButton, p) }
+
+	private func hit(_ button: SKShapeNode?, _ p: CGPoint) -> Bool {
+		guard let button else { return false }
 		// 指の当たりは見た目より少し広く取る（親指は的の縁を押しがち）
-		return hypot(p.x - sb.position.x, p.y - sb.position.y) <= r * 1.35
+		return hypot(p.x - button.position.x, p.y - button.position.y) <= button.frame.width / 2 * 1.35
 	}
 
 	/// ボタンの字＝目の前に人がいれば「話す」・看板なら「読む」。
@@ -910,6 +940,10 @@ final class GameScene: SKScene {
 		}
 		let alpha: CGFloat = t != nil || heldSword.isHeld ? 1 : 0.4
 		if swordButton?.alpha != alpha { swordButton?.alpha = alpha }
+	}
+
+	private func highlightDashButton() {
+		dashButton?.fillColor = SKColor(white: 1, alpha: dashTouches.isEmpty ? 0.12 : 0.4)
 	}
 
 	private func highlightSwordButton() {
@@ -939,6 +973,11 @@ final class GameScene: SKScene {
 				pressAction()
 				continue
 			}
+			if hit(dashButton, p) {
+				dashTouches.insert(ObjectIdentifier(t))
+				highlightDashButton()
+				continue
+			}
 			if let c = control, c.begin(t, at: p) { touchOwners[ObjectIdentifier(t)] = c }
 		}
 	}
@@ -951,6 +990,7 @@ final class GameScene: SKScene {
 		for t in touches {
 			touchOwners.removeValue(forKey: ObjectIdentifier(t))?.end(t)
 			if swordTouches.remove(ObjectIdentifier(t)) != nil { highlightSwordButton() }
+			if dashTouches.remove(ObjectIdentifier(t)) != nil { highlightDashButton() }
 		}
 	}
 
