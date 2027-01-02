@@ -1,5 +1,5 @@
 // 段3〜7：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切り、敵と戦う。
-// 横持ち＝盤面を画面の高さいっぱいに。左の空きに移動の操作（十字キーかスティック）・右の空きに剣と走るのボタン。
+// 横持ち＝盤面を画面の高さいっぱいに。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン（疾風の靴を持つと、走るボタンも）。
 // 置き場所は ScreenLayout.swift が決める（島のある側を避ける・向きが変わったら並べ直す）。
 // 剣は始めは持っていない＝開始の画面に落ちている木の剣を拾うと振れる（段9・FloorItems.swift）。
 // 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
@@ -32,18 +32,22 @@ final class GameScene: SKScene {
 	/// 今の並べ方と、それを決めた島の側・幅（向きが変わったかを見る）
 	private var place: ScreenLayout?
 	private var island: (side: ScreenLayout.Island, inset: CGFloat) = (.none, 0)
-	/// 画面に出しているボタン（道具はまだ移していない＝出さない）
-	private var shownButtons: Set<ScreenLayout.Button> = [.sword, .dash]
+	private var shownButtons: Set<ScreenLayout.Button> {
+		#if DEBUG
+		if UserDefaults.standard.bool(forKey: "toolSlots") { return gear.buttons.union([.useTool, .switchTool]) }
+		#endif
+		return gear.buttons
+	}
 
-	// MARK: 走るボタン（試し・2027-01-02 ユーザー「右側のどこかにおくだけでもいい？試してみる価値はありそう」）
-	// 押している間だけ走る。試しのあいだは最初から使える＝残すと決まったら、疾風の靴を持つまで隠す（Web 版と同じ）
+	// MARK: 走るボタン
+	// 押している間だけ走る。疾風の靴を持つまで出さない（Web 版と同じ）
 	private var dashButton: SKShapeNode?
 	private var dashTouches: Set<ObjectIdentifier> = []
 	private var isDashing: Bool {
 		#if DEBUG
 		if UserDefaults.standard.bool(forKey: "autoDash") { return true }
 		#endif
-		return !dashTouches.isEmpty || keyboard?.dashing == true
+		return gear.dashes(pressed: !dashTouches.isEmpty || keyboard?.dashing == true)
 	}
 	/// 1歩（半マス）にかかる時間
 	private var stepSeconds: TimeInterval { Pace.step(dashing: isDashing) }
@@ -183,7 +187,8 @@ final class GameScene: SKScene {
 	///   -dropAlways YES         … 敵と茂みから必ず落ちる（ルピーとハートを交互に。heart / rupee と書けばその1種類だけ）
 	///   -hp 体力                … その体力で始める（ハート半分＝1）
 	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
-	///   -autoDash YES           … 走るボタンを押し続ける
+	///   -boots YES              … 疾風の靴を持って始める（走るボタンが出る）
+	///   -autoDash YES           … 走るボタンを押し続ける（靴が無くても走る）
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
 	///   -toolSlots YES          … 道具のボタン2つの置き場所を見せる（押しても何も起きない）
 	///   -orientation left/right … 島が画面のその側に来る向きにする
@@ -211,7 +216,7 @@ final class GameScene: SKScene {
 		let hp = d.integer(forKey: "hp")
 		if let combat, hp > 0, hp < combat.heroMaxHp { _ = health?.takeDamage(combat.heroMaxHp - hp, now: 0, invincibleMs: 0) }
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
-		if d.bool(forKey: "toolSlots") { shownButtons.formUnion([.useTool, .switchTool]) }
+		gear.hasBoots = d.bool(forKey: "boots")
 		if let side = d.string(forKey: "orientation") {
 			let mask: UIInterfaceOrientationMask = side == "left" ? .landscapeRight : .landscapeLeft
 			view?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
@@ -290,7 +295,8 @@ final class GameScene: SKScene {
 		swordButton = sword.node
 		swordLabel = sword.label
 		updateSwordButton()
-		dashButton = addButton(.dash, "走る", place).node
+		dashButton = nil
+		showDashButton()
 		#if DEBUG
 		if shownButtons.contains(.useTool) { _ = addButton(.useTool, "道具", place) }
 		if shownButtons.contains(.switchTool) { _ = addButton(.switchTool, "替える", place) }
@@ -320,6 +326,12 @@ final class GameScene: SKScene {
 		if conversation != nil { showDialog() }
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
 		if gameOverNode != nil { showGameOver() }
+	}
+
+	/// 靴を持っていて、まだ出ていなければ走るボタンを出す
+	private func showDashButton() {
+		guard dashButton == nil, let place, shownButtons.contains(.dash) else { return }
+		dashButton = addButton(.dash, "走る", place).node
 	}
 
 	private func addButton(_ button: ScreenLayout.Button, _ text: String, _ place: ScreenLayout) -> (node: SKShapeNode, label: SKLabelNode) {
@@ -540,6 +552,10 @@ final class GameScene: SKScene {
 			story.keys.insert("item:shield")
 			updateUnreadMarks()
 			updateHeroTexture()
+		case .boots:
+			gear.hasBoots = true
+			showDashButton()
+			text = "疾風の靴を手に入れた！（「走る」を 押している間 速く 走れる）"
 		case .other:
 			return
 		}

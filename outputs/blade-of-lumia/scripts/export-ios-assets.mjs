@@ -153,6 +153,7 @@ function chestReward(content) {
 	if (type === 'rupee') return ['rupee', content.value];
 	if (type === 'heartContainer' || item === 'heartContainer') return ['heart', 0];
 	if (item === 'heartPiece') return ['heartPiece', 0];
+	if (item === 'swiftBoots') return ['boots', 0];
 	if (type === 'armor') return ['armor', content.armorTier ?? 0];
 	// 打ち返す盾（鉄・ミラー）は、打ち返しを移すまで渡さない
 	if (type === 'shield' && !SHIELD_TIERS[content.shieldTier ?? 0].reflect) return ['shield', content.shieldTier ?? 0];

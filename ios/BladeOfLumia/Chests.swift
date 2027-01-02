@@ -13,7 +13,7 @@ import Foundation
 
 struct ChestsFile: Decodable {
 	enum Kind: String, Decodable {
-		case rupee, heart, heartPiece, armor, shield, other
+		case rupee, heart, heartPiece, armor, shield, boots, other
 	}
 	struct Chest: Decodable {
 		let kind: Kind
@@ -44,10 +44,12 @@ struct ChestsFile: Decodable {
 	}
 }
 
-/// 身につけた防具と盾（-1＝なし）
+/// 身につけた防具と盾（-1＝なし）・疾風の靴
 struct HeldGear: Equatable {
 	private(set) var armorTier = -1
 	private(set) var shieldTier = -1
+	/// 疾風の靴（持つまで走るボタンを出さず、Shift も効かない＝Web 版 hasSwiftBoots）
+	var hasBoots = false
 
 	/// 段階が今より上なら持ち替えて true
 	mutating func equipArmor(_ tier: Int) -> Bool {
@@ -61,6 +63,12 @@ struct HeldGear: Equatable {
 		shieldTier = tier
 		return true
 	}
+
+	/// 走るボタンか Shift を押しているとき、走るか
+	func dashes(pressed: Bool) -> Bool { hasBoots && pressed }
+
+	/// 画面に出すボタン（道具はまだ移していない＝出さない）
+	var buttons: Set<ScreenLayout.Button> { hasBoots ? [.sword, .dash] : [.sword] }
 
 	func defense(_ rules: CombatRules) -> Int {
 		rules.armors.indices.contains(armorTier) ? rules.armors[armorTier].def : 0
