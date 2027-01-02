@@ -17,6 +17,8 @@
 //                    ＝Swift の辞書は JSON のキーの順を持たないため。どの版が成り立つかは iPhone 版が見る。
 //   ⑦ enters.json … 入口（'>'）の行き先と、条件がそろうまで見えない物のセル（段14）。行き先は
 //                    shared/exits.js が解決した答え＝id の対応づけを Swift へ移さない。
+//   ⑧ chests.json … 宝箱の中身と、敵の全滅で現れる物のセル（段16）。iPhone 版にまだ無い道具の宝箱は
+//                    ready = false（開けずに残す）＝道具を移した段で CHEST_KIND を足すと開くようになる。
 //   ③ sprites.json … 絵（SPRITES）とパレット（PAL）。フレームはパレット番号の格子を
 //                    1文字ずつ（0-9a-z＝36 色まで）並べた文字列にする。iPhone 版は起動時に
 //                    これから SKTexture を作る（画像にしない＝パレット違いを同じ格子に当てられる）。
@@ -32,14 +34,14 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
-import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META } from '../shared/items.js';
 import { ENEMY_META, PROJECTILE_SPRITE } from '../shared/enemies.js';
 import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { variantOptions, readEntryVariants } from '../shared/dialog-variants.js';
 import { normalizeDialogMarks, markId } from '../shared/marks.js';
 import { buildExitRegistry, resolveExit } from '../shared/exits.js';
-import { UI_ICON, iconInk } from '../shared/ui-icons.js';
+import { UI_ICON, iconInk, rewardIconKey } from '../shared/ui-icons.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
 	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
@@ -140,6 +142,39 @@ part('bush', 'bush');
 
 // 未読の目的地の吹き出し（段13）
 part('markBubble', 'markBubble');
+
+// ── ⑧ 宝箱 ────────────────────────────────────────────────────
+// 盾を持った勇者の絵（段16）。形は段階で共通・色だけ替わる
+for (const s of ['shield', 'shieldSide', 'shieldBack']) for (const t of SHIELD_TIERS) part(s, t.pal);
+part('chest', 'chest');
+// 中身 → iPhone 版の種類と値。null＝iPhone 版にまだ無い物
+function chestReward(content) {
+	const { type } = content, item = type === 'item' ? content.item : null;
+	if (type === 'rupee') return ['rupee', content.value];
+	if (type === 'heartContainer' || item === 'heartContainer') return ['heart', 0];
+	if (item === 'heartPiece') return ['heartPiece', 0];
+	if (type === 'armor') return ['armor', content.armorTier ?? 0];
+	// 打ち返す盾（鉄・ミラー）は、打ち返しを移すまで渡さない
+	if (type === 'shield' && !SHIELD_TIERS[content.shieldTier ?? 0].reflect) return ['shield', content.shieldTier ?? 0];
+	return null;
+}
+const chestStages = {};
+for (const [layerKey, layer] of Object.entries(map.layers)) {
+	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
+		for (const [key, content] of Object.entries(st.chestContents ?? {})) {
+			const [r, c] = key.split(',').map(Number);
+			if (st.tiles[r]?.[c] !== TILE.CHEST) continue;
+			const got = chestReward(content);
+			const icon = UI_ICON[rewardIconKey(content)];
+			const [sprite, palette] = part(icon.spr, PAL[icon.pal] ? icon.pal : icon.spr);
+			const tierName = { weapon: SWORD_TIERS[content.swordTier ?? 0], shield: SHIELD_TIERS[content.shieldTier ?? 0] }[content.type]?.name;
+			(chestStages[`${layerKey}/${stageKey}`] ??= {})[key] = {
+				kind: got?.[0] ?? 'other', value: got?.[1] ?? 0, ready: !!got,
+				name: content.name ?? ITEM_META[content.item]?.name ?? tierName ?? '', sprite, palette,
+			};
+		}
+	}
+}
 
 // ── ⑥ 会話 ────────────────────────────────────────────────────
 // 盤面に人・読める立て物が居るセルだけを渡す（居ないセルの会話データは Web 版でも使わない）。
@@ -250,12 +285,14 @@ const rules = {
 };
 console.log(write('rules.json', rules));
 // ── ⑦ 入口 ────────────────────────────────────────────────────
-// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。条件の仕組みは iPhone 版にまだ無い＝ずっと隠れる。
+// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅だけ（段16・下の killAll）＝ほかはずっと隠れる。
 // 穴・床に付いた条件は「橋が架かる」などで、始めの見た目は変わらない＝ここに入れない
 const APPEARING_TILES = new Set([TILE.MAP_ENTER, TILE.CHEST, TILE.KEY]);
 const registry = buildExitRegistry(map);
 const enterStages = {};
 const hidden = {};
+// 敵の全滅で現れる物。iPhone 版に移していない敵が居る部屋は渡さない＝居ないことになっていて、戦わずに現れてしまう
+const killAll = {};
 for (const [layerKey, layer] of Object.entries(map.layers)) {
 	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
 		const id = `${layerKey}/${stageKey}`;
@@ -268,10 +305,13 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 		}
 		const cells = Object.keys(st.showConditions ?? {}).filter((key) => APPEARING_TILES.has(tileAt(key)));
 		if (cells.length) hidden[id] = cells;
+		const byKill = cells.filter((key) => st.showConditions[key].trigger === 'killAll');
+		if (byKill.length && st.tiles.flat().every((t) => !ENEMY_META[t] || IOS_ENEMIES.includes(t))) killAll[id] = byKill;
 	}
 }
 // cooldownMs＝着いた直後に入り直さない時間（game/game.js mapEnterCooldownUntil の 1500。export されていない∴ spec で突き合わせる）
 console.log(write('enters.json', { version: 1, cooldownMs: 1500, stages: enterStages, hidden }));
+console.log(write('chests.json', { version: 1, stages: chestStages, killAll }));
 // ── ⑤ 戦いの数値 ──────────────────────────────────────────────
 const enemies = {};
 for (const t of IOS_ENEMIES) {
@@ -307,6 +347,10 @@ console.log(write('combat.json', {
 	swordReach: SWORD_REACH,
 	// 剣の段階。atk＝持ったときの勇者の攻撃力（game/player.js equipSwordTier の BASE_ATK + tier.atk）・bonus＝剣の分だけ
 	swords: SWORD_TIERS.map((t) => ({ name: t.name, atk: BASE_ATK + t.atk, bonus: t.atk, sprite: t.sprite, pal: t.pal })),
+	// 防具の守りは「受けるダメージから引く数」・盾は正面で防ぐだけ（段16）
+	armors: ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })),
+	shields: SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })),
+	heartPiecesPerHeart: HEART_PIECES_PER_HEART,
 	respawnMoves: RESPAWN_MOVES,
 	// 落とし物（段10）。矢と爆弾は、弓と爆弾を手に入れるまで Web 版でも出ない＝まだ書き出さない
 	drops: {

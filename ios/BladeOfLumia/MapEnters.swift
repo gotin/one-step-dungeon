@@ -4,7 +4,8 @@
 //   ・着いてから cooldownMs（1.5 秒）は、どの入口にも入らない（着いた入口の上で動いて、すぐ戻されないため）
 //   ・出現の条件（showConditions）が付いた入口は、条件がそろうまで見えず、入れない
 // 行き先は書き出しが Web 版の shared/exits.js で解決した答え（enters.json）を読む＝id の対応づけを Swift に二重に持たない。
-// まだ移していない物：条件をそろえて出現させる仕組み（全滅・スイッチ・笛・燃やす・灯す）、暗黒の塔の入口の「翼の羽衣が要る」
+//     （全滅で現れるのは段16・Chests.swift。現れた物は appeared で受け取る）
+// まだ移していない物：全滅のほかの条件で出現させる仕組み（スイッチ・笛・燃やす・灯す）、暗黒の塔の入口の「翼の羽衣が要る」
 // （空島にあり、羽衣が無い今は歩いて着けない）。
 
 import Foundation
@@ -24,11 +25,11 @@ struct EntersFile: Decodable {
 
 	func hiddenCells(in stageId: String) -> Set<String> { Set(hidden[stageId] ?? []) }
 
-	/// 勇者が今いるセルの入口の行き先。closedUntil＝この時刻までは入らない
-	func destination(under w: Walker, in stageId: String, now: Int, closedUntil: Int) -> Dest? {
+	/// 勇者が今いるセルの入口の行き先。closedUntil＝この時刻までは入らない・appeared＝条件がそろって現れたセル
+	func destination(under w: Walker, in stageId: String, now: Int, closedUntil: Int, appeared: Set<String> = []) -> Dest? {
 		guard now >= closedUntil else { return nil }
 		let key = "\(Sword.tileIndex(w.y2)),\(Sword.tileIndex(w.x2))"
-		guard !hiddenCells(in: stageId).contains(key) else { return nil }
+		guard appeared.contains(key) || !hiddenCells(in: stageId).contains(key) else { return nil }
 		return stages[stageId]?[key]
 	}
 }

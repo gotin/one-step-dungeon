@@ -102,6 +102,7 @@ final class SpearTests: XCTestCase {
 				case .moved: return nil
 				case let .hitHero(atk): return "当たり\(atk)"
 				case let .removed(shot): return shot.id == id ? "消えた" : "別の槍"
+				case .blocked: return "防いだ"
 				}
 			}
 		}

@@ -15,6 +15,7 @@
 //   ⑤: 戦いの数値（combat.json）が ENEMY_META・constants.js・game.js の初期体力と同じ・その絵も入っている（段7）
 //   ⑥: 会話（talks.json）が盤面の人・看板すべてにあり、台詞・版の並び・本文の絵が元のデータと同じ（段13）
 //   ⑦: 入口（enters.json）の行き先と、条件がそろうまで見えない物のセルが元のデータと同じ（段14）
+//   ⑧: 宝箱（chests.json）が盤面の宝箱すべてにあり、額・段階・開くかどうか・全滅で現れる物が元のデータと同じ（段16）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -28,7 +29,7 @@ import { describeCell } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import { TILE } from '../shared/tiles.js';
-import { SWORD_TIERS, BASE_ATK } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART } from '../shared/items.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { NPC_SPRITE_MAP } from '../shared/npcs.js';
 import * as C from '../game/constants.js';
@@ -41,7 +42,7 @@ test.beforeAll(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
 	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
 	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
-	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json'), enters: read('enters.json') };
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json'), enters: read('enters.json'), chests: read('chests.json') };
 	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
 	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
 	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
@@ -239,4 +240,45 @@ test('⑦ 入口の行き先と隠れている物が元のデータと同じ', (
 	expect([enters > 40, hidden > 100]).toEqual([true, true]);
 	const src = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8');
 	expect(src).toContain(`mapEnterCooldownUntil = gameNow() + ${out.enters.cooldownMs};`);
+});
+
+test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', () => {
+	const count = {};
+	let rooms = 0;
+	for (const [layer, l] of Object.entries(out.map.layers)) {
+		for (const [stage, st] of Object.entries(l.stages)) {
+			const id = `${layer}/${stage}`;
+			const got = out.chests.stages[id] ?? {};
+			const want = [];
+			st.tiles.forEach((row, r) => row.forEach((t, c) => { if (t === 'B') want.push(`${r},${c}`); }));
+			expect(Object.keys(got).sort(), id).toEqual(want.sort());
+			for (const [key, c] of Object.entries(got)) {
+				const src = st.chestContents[key], at = `${id} (${key})`;
+				count[c.kind] = (count[c.kind] ?? 0) + 1;
+				expect(c.ready, at).toBe(c.kind !== 'other');
+				if (src.type === 'rupee') expect([c.kind, c.value], at).toEqual(['rupee', src.value]);
+				if (src.type === 'armor') expect([c.kind, c.value], at).toEqual(['armor', src.armorTier]);
+				if (src.type === 'shield') expect(c.kind, at).toBe(SHIELD_TIERS[src.shieldTier].reflect ? 'other' : 'shield');
+				if ([src.type, src.item].includes('heartContainer')) expect(c.kind, at).toBe('heart');
+				if (src.item === 'heartPiece') expect(c.kind, at).toBe('heartPiece');
+				expect(out.sprites.sprites[c.sprite], at).toBeTruthy();
+				expect(out.sprites.palettes[c.palette], at).toBeTruthy();
+			}
+			const byKill = Object.keys(st.showConditions ?? {}).filter((k) => {
+				const [r, c] = k.split(',');
+				return st.showConditions[k].trigger === 'killAll' && ['>', 'B', 'K'].includes(st.tiles[r]?.[c]);
+			});
+			const enemies = st.tiles.flat().filter((t) => ENEMY_META[t]);
+			// 敵の居ない部屋に全滅の条件があると、iPhone 版では永久に現れない（倒した瞬間にだけ見るため）
+			if (byKill.length) expect(enemies.length, id).toBeGreaterThan(0);
+			const all = enemies.every((t) => out.combat.enemies[t]);
+			expect(out.chests.killAll[id] ?? [], id).toEqual(all ? byKill : []);
+			if (all && byKill.length) rooms++;
+		}
+	}
+	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.other > 50, rooms > 40]).toEqual([true, true, 8, true, 1, true, true]);
+	expect(out.combat.armors).toEqual(ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })));
+	expect(out.combat.shields).toEqual(SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })));
+	expect(out.combat.heartPiecesPerHeart).toBe(HEART_PIECES_PER_HEART);
+	for (const s of ['shield', 'shieldSide', 'shieldBack', 'chest']) expect(out.sprites.sprites[s], s).toBeTruthy();
 });

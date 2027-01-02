@@ -11,7 +11,7 @@
 //   ・勇者とも敵どうしとも重ならない
 // 時刻は論理時間（ミリ秒・120ms 刻み）＝Web 版の gameNow と同じ∴長さの丸まり方も同じになる。
 // 数値は combat.json（書き出し）から読む＝ここに写さない。
-// まだ移していない物：音・盾・石を押す・ほかの敵。
+// まだ移していない物：音・石を押す・ほかの敵。
 
 import Foundation
 
@@ -49,6 +49,15 @@ struct CombatRules: Decodable {
 		let sprite: String
 		let pal: String
 	}
+	/// 防具の段階（Web 版 ARMOR_TIERS）。def＝受けるダメージから引く守り
+	struct ArmorTier: Decodable {
+		let name: String
+		let def: Int
+	}
+	struct ShieldTier: Decodable {
+		let name: String
+		let pal: String
+	}
 	struct Enemy: Decodable {
 		let name: String
 		let hp: Int
@@ -73,6 +82,10 @@ struct CombatRules: Decodable {
 	let heroMaxHp: Int
 	let swordReach: Double
 	let swords: [SwordTier]
+	let armors: [ArmorTier]
+	let shields: [ShieldTier]
+	/// 器1つになるかけらの数
+	let heartPiecesPerHeart: Int
 	let respawnMoves: Int
 	let drops: DropRules
 	let enemies: [String: Enemy]
@@ -386,7 +399,7 @@ struct DefeatLog {
 struct HeroHealth {
 	enum Heart: String { case full = "heart", half = "heartHalf", empty = "heartEmpty" }
 
-	let maxHp: Int
+	private(set) var maxHp: Int
 	private(set) var hp: Int
 	private var invincibleUntil = 0
 
@@ -398,11 +411,17 @@ struct HeroHealth {
 	var isDead: Bool { hp <= 0 }
 
 	/// 当たったら true（無敵の間・倒れた後は当たらない）
-	mutating func takeDamage(_ atk: Int, now: Int, invincibleMs: Int) -> Bool {
+	mutating func takeDamage(_ atk: Int, def: Int = 0, now: Int, invincibleMs: Int) -> Bool {
 		guard !isDead, now >= invincibleUntil else { return false }
-		hp = max(0, hp - max(1, atk))
+		hp = max(0, hp - max(1, atk - def))
 		invincibleUntil = now + invincibleMs
 		return true
+	}
+
+	/// ハートの器＝最大が増えて満タンになる（Web 版 gainHeartContainer）
+	mutating func addHeart(hpPerHeart: Int) {
+		maxHp += hpPerHeart
+		hp = maxHp
 	}
 
 	/// 体力を戻す（満タンまで）。増えたら true

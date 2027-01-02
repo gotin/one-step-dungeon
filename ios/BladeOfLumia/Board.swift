@@ -68,6 +68,8 @@ final class BoardNode: SKNode {
 	private weak var atlas: SpriteAtlas?
 	/// セル（"行,列"）ごとの物の絵（段6：切った茂みを消す）
 	private var objNodes: [String: SKSpriteNode] = [:]
+	/// 始めは描かなかった物の絵（段16：条件がそろうと現れる宝箱・入口）
+	private var skipped: [String: (part: CellsFile.Part, z: CGFloat)] = [:]
 
 	/// cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
 	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = []) {
@@ -112,6 +114,25 @@ final class BoardNode: SKNode {
 		animated.removeAll { $0.node === n }
 	}
 
+	/// 描かずにおいた物の絵を出す（全滅で現れた宝箱・入口）
+	func revealObj(r: Int, c: Int) {
+		guard let atlas, let s = skipped.removeValue(forKey: "\(r),\(c)") else { return }
+		objNodes["\(r),\(c)"] = addSprite(s.part, at: center(r: CGFloat(r), c: CGFloat(c)), z: s.z, atlas: atlas)
+	}
+
+	private func addSprite(_ p: CellsFile.Part, at pos: CGPoint, z: CGFloat, atlas: SpriteAtlas) -> SKSpriteNode? {
+		guard let tex = atlas.texture(p.sprite, palette: p.palette, flipX: p.flipX),
+			  let size = atlas.size(p.sprite) else { return nil }
+		let n = SKSpriteNode(texture: tex)
+		// 32 ドット＝1 セル。大きい絵（64・96 ドット）は同じ倍率のままセルの中心に置く
+		n.size = CGSize(width: size.width / 32 * cell, height: size.height / 32 * cell)
+		n.position = pos
+		n.zPosition = z
+		addChild(n)
+		if (atlas.frameCount(p.sprite) ?? 1) > 1 { animated.append((n, p)) }
+		return n
+	}
+
 	private func draw(_ look: CellsFile.Look, r: Int, c: Int, atlas: SpriteAtlas, skipObj: Bool) {
 		let pos = center(r: CGFloat(r), c: CGFloat(c))
 		var z: CGFloat = 0
@@ -124,17 +145,8 @@ final class BoardNode: SKNode {
 		}
 		@discardableResult
 		func sprite(_ p: CellsFile.Part) -> SKSpriteNode? {
-			guard let tex = atlas.texture(p.sprite, palette: p.palette, flipX: p.flipX),
-				  let size = atlas.size(p.sprite) else { return nil }
-			let n = SKSpriteNode(texture: tex)
-			// 32 ドット＝1 セル。大きい絵（64・96 ドット）は同じ倍率のままセルの中心に置く
-			n.size = CGSize(width: size.width / 32 * cell, height: size.height / 32 * cell)
-			n.position = pos
-			n.zPosition = z
-			z += 1
-			addChild(n)
-			if (atlas.frameCount(p.sprite) ?? 1) > 1 { animated.append((n, p)) }
-			return n
+			defer { z += 1 }
+			return addSprite(p, at: pos, z: z, atlas: atlas)
 		}
 		func connect(_ conn: CellsFile.Connect) {
 			if let fill = conn.fill { rect(fill) }
@@ -144,6 +156,8 @@ final class BoardNode: SKNode {
 		rect(look.base)
 		if let gc = look.groundConnect { connect(gc) } else if let g = look.ground { sprite(g) }
 		if let oc = look.objConnect { connect(oc) }
-		if let o = look.obj, !skipObj { objNodes["\(r),\(c)"] = sprite(o) }
+		if let o = look.obj {
+			if skipObj { skipped["\(r),\(c)"] = (o, z) } else { objNodes["\(r),\(c)"] = sprite(o) }
+		}
 	}
 }
