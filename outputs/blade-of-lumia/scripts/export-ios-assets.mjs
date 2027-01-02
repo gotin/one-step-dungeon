@@ -13,6 +13,8 @@
 //                    Swift 側に集合を手で写さない（写すと片方だけ直して食い違う）。
 //   ⑤ combat.json … 戦いの数値（段7）。iPhone 版へ移し終えた敵（IOS_ENEMIES）の ENEMY_META・体当たりの
 //                    間合いと時間・無敵時間・勇者の始めの体力・剣のティアの攻撃力。Swift に数値を写さない。
+//   ⑥ talks.json … 人・看板・石碑・店の会話（段13）。「版」の並び（優先順）は配列で渡す
+//                    ＝Swift の辞書は JSON のキーの順を持たないため。どの版が成り立つかは iPhone 版が見る。
 //   ③ sprites.json … 絵（SPRITES）とパレット（PAL）。フレームはパレット番号の格子を
 //                    1文字ずつ（0-9a-z＝36 色まで）並べた文字列にする。iPhone 版は起動時に
 //                    これから SKTexture を作る（画像にしない＝パレット違いを同じ格子に当てられる）。
@@ -30,6 +32,11 @@ import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
 import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE } from '../shared/items.js';
 import { ENEMY_META, PROJECTILE_SPRITE } from '../shared/enemies.js';
+import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
+import { READABLE_SIGN_TILES } from '../shared/tiles.js';
+import { variantOptions, readEntryVariants } from '../shared/dialog-variants.js';
+import { normalizeDialogMarks, markId } from '../shared/marks.js';
+import { UI_ICON, iconInk } from '../shared/ui-icons.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
 	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
@@ -128,6 +135,59 @@ part('rupee', 'rupee');
 part('rupee', 'rupeeBlue');
 part('bush', 'bush');
 
+// 未読の目的地の吹き出し（段13）
+part('markBubble', 'markBubble');
+
+// ── ⑥ 会話 ────────────────────────────────────────────────────
+// 盤面に人・読める立て物が居るセルだけを渡す（居ないセルの会話データは Web 版でも使わない）。
+const asKeys = (v) => [].concat(v ?? []).filter((k) => typeof k === 'string' && k);
+const talkOptions = variantOptions(map);
+const talkIcons = {};
+// 本文の `{{key}}` の絵。箱でなく不透明な所だけを切り出す（shared/ui-icons.js iconCanvas の既定と同じ）
+function collectIcons(lines) {
+	for (const [, key] of lines.join('').matchAll(/\{\{([a-zA-Z]+)\}\}/g)) {
+		const it = UI_ICON[key];
+		if (!it) throw new Error(`会話の絵が無い: ${key}`);
+		const [sprite, palette] = part(it.spr, PAL[it.pal] ? it.pal : it.spr);
+		const ink = iconInk(it.spr);
+		talkIcons[key] = { sprite, palette, r: ink.r0, c: ink.c0, w: ink.w, h: ink.h };
+	}
+	return lines;
+}
+// 教える目的地の id。行き先の画面が無い印は、読んでも記されない＝印が消えなくなる∴落とす（ui.js unreadMarkKindAt と同じ）
+const markIds = (mark, layerKey) => normalizeDialogMarks(mark, layerKey)
+	.filter((m) => map.layers[m.layer]?.stages?.[m.stage]).map((m) => markId(m.layer, m.stage));
+const talks = {};
+for (const [layerKey, layer] of Object.entries(map.layers)) {
+	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
+		const here = {};
+		st.tiles.forEach((row, r) => row.forEach((tile, c) => {
+			const key = `${r},${c}`;
+			const isSign = READABLE_SIGN_TILES.has(tile);
+			if (!isSign && !NPC_SPRITE_MAP[tile]) return;
+			if (tile === TILE.NPC_SHOP && st.shopData?.[key]) {
+				here[key] = { kind: 'shop', name: st.shopData[key].name ?? '', lines: [], marks: [], intro: [], variants: [], showWhen: [], hideWhen: [] };
+				return;
+			}
+			const e = isSign
+				? st.signData?.[key] ?? st.npcData?.[key] ?? { name: '看板', lines: ['（何も書かれていない）'] }
+				: st.npcData?.[key] ?? NPC_DEFAULT_DIALOG[tile];
+			here[key] = {
+				kind: isSign ? 'sign' : 'npc',
+				name: e.name ?? '',
+				lines: collectIcons(e.lines ?? ['…']),
+				marks: markIds(e.mark, layerKey),
+				intro: isSign ? [] : collectIcons(e.introLines ?? []),
+				variants: readEntryVariants(e, talkOptions)
+					.map((v) => ({ key: v.key, lines: collectIcons(v.lines), marks: v.mark ? markIds(v.mark, layerKey) : null })),
+				showWhen: isSign ? [] : asKeys(e.showWhen),
+				hideWhen: isSign ? [] : asKeys(e.hideWhen),
+			};
+		}));
+		if (Object.keys(here).length) talks[`${layerKey}/${stageKey}`] = here;
+	}
+}
+
 // ── ③ 絵とパレット ────────────────────────────────────────────
 const DIGITS = '0123456789abcdefghijklmnopqrstuvwxyz';
 function encodeFrame(frame) {
@@ -162,6 +222,7 @@ const write = (file, obj) => {
 console.log(`出力先: ${OUT_DIR}`);
 console.log(write('map.json', map));
 console.log(write('cells.json', { version: 1, looks, stages }));
+console.log(write('talks.json', { version: 1, icons: talkIcons, stages: talks }));
 // ── ④ 歩けるかの決まり ────────────────────────────────────────
 const rules = {
 	version: 1,
