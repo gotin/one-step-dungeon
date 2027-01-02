@@ -205,34 +205,34 @@ final class WalletNode: SKNode {
 final class HeartsNode: SKNode {
 	private unowned let atlas: SpriteAtlas
 	private var icons: [SKSpriteNode] = []
-	private static let perRow = 5
-	private static let rowStep: CGFloat = 26
+	private let layout: ScreenLayout
 	/// 1段目より下へ伸びる高さ（財布をその下に置く）
 	private(set) var extraHeight: CGFloat = 0
 
-	init(atlas: SpriteAtlas) {
+	init(atlas: SpriteAtlas, layout: ScreenLayout) {
 		self.atlas = atlas
+		self.layout = layout
 		super.init()
 	}
 
 	required init?(coder: NSCoder) { fatalError() }
 
 	func show(_ hearts: [HeroHealth.Heart]) {
+		let l = layout.hearts(hearts.count)
 		if icons.count != hearts.count {
 			removeAllChildren()
 			// 絵は 32 ドットの箱の中で半分ほどの大きさ＝箱どうしは重ねて並べる
-			let box: CGFloat = 48, step: CGFloat = 30
 			icons = hearts.indices.map { i in
-				let n = SKSpriteNode(color: .clear, size: CGSize(width: box, height: box))
-				let row = i / Self.perRow
+				let n = SKSpriteNode(color: .clear, size: CGSize(width: l.box, height: l.box))
+				let row = i / l.perRow
 				// 2段になったら左をそろえる
-				let inRow = min(hearts.count, Self.perRow)
-				n.position = CGPoint(x: (CGFloat(i % Self.perRow) - CGFloat(inRow - 1) / 2) * step, y: -CGFloat(row) * Self.rowStep)
+				let inRow = min(hearts.count, l.perRow)
+				n.position = CGPoint(x: (CGFloat(i % l.perRow) - CGFloat(inRow - 1) / 2) * l.step, y: -CGFloat(row) * l.rowStep)
 				addChild(n)
 				return n
 			}
 		}
-		extraHeight = CGFloat(max(0, hearts.count - 1) / Self.perRow) * Self.rowStep
+		extraHeight = CGFloat(max(0, hearts.count - 1) / l.perRow) * l.rowStep
 		for (n, h) in zip(icons, hearts) { n.texture = atlas.texture(h.rawValue, palette: h.rawValue) }
 	}
 }

@@ -59,5 +59,5 @@ xcodebuild -project "$ROOT/ios/BladeOfLumia.xcodeproj" -scheme BladeOfLumia -des
 	-derivedDataPath "$DERIVED" -allowProvisioningUpdates DEVELOPMENT_TEAM="$TEAM" -quiet build
 echo "== 実機へ入れて起動"
 xcrun devicectl device install app --device "$DEVICE" "$DERIVED/Build/Products/Debug-iphoneos/BladeOfLumia.app" >/dev/null
-xcrun devicectl device process launch --terminate-existing --device "$DEVICE" local.dev.bladeoflumia "$@" >/dev/null
+xcrun devicectl device process launch --terminate-existing --device "$DEVICE" -- local.dev.bladeoflumia "$@" >/dev/null
 echo "起動した。iPhone を横に持つ"
