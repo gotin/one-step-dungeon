@@ -10,6 +10,10 @@
 //   ⑧ 追う敵も石を押す・ほかの敵や勇者の居るセルへは押さない
 //   ⑨ 記録：石の元のセルに立ったまま続きから始められる
 //   ⑩ 絵：石の絵が動く・印が付く
+//   ⑫ 溶岩へ押すと沈んで床になる・2つ目はその先へ沈む・氷から滑っても手前で止まる・敵は沈めない
+//   ⑬ 沈んだ石はボタンに載らない・画面を出ると溶岩も戻る・lockStonesAt に乗ると固まって戻らない
+//   ⑭ 沈んだ石の記録・欄の無い前の記録も読める・沈んだ絵
+//   ⑮ 実データ：第4ダンジョン 2,0 を2つの石で渡る・沼地の神殿 2,4 は泥
 //   ⑪ 実データ：第1ダンジョン 2,1 の石をボタンへ押すと門が開いて固まる
 
 import SpriteKit
@@ -17,13 +21,13 @@ import XCTest
 @testable import BladeOfLumia
 
 final class StoneTests: XCTestCase {
-	private let rules = WalkRules(footSolid: ["#"], closedAtStart: ["T", "=", "(", ")", "*"], door: "D", water: "~", arrivalWall: ["Y", "[", "]"])
+	private let rules = WalkRules(footSolid: ["#", "l"], closedAtStart: ["T", "=", "(", ")", "*"], door: "D", water: "~", arrivalWall: ["Y", "[", "]"])
 	private var t: SwitchTiles { rules.switches }
 
-	private func stage(_ rows: [String], ice: [String] = [], links: [(String, String)] = [], keep: Bool? = nil) -> MapFile.Stage {
+	private func stage(_ rows: [String], ice: [String] = [], links: [(String, String)] = [], keep: Bool? = nil, lockAt: [String]? = nil) -> MapFile.Stage {
 		MapFile.Stage(rows: rows.count, cols: rows[0].count, tiles: rows.map { $0.map(String.init) },
 					  bgTiles: Dictionary(uniqueKeysWithValues: ice.map { ($0, "k") }),
-					  links: links.map { .init(switchId: $0.0, gateId: $0.1) }, keepStonesOnExit: keep)
+					  links: links.map { .init(switchId: $0.0, gateId: $0.1) }, keepStonesOnExit: keep, lockStonesAt: lockAt)
 	}
 
 	private func at(_ s: MapFile.Stage, _ x2: Int, _ y2: Int) -> Walker { Walker(stage: s, rules: rules, x2: x2, y2: y2, dir: .down) }
@@ -243,6 +247,144 @@ final class StoneTests: XCTestCase {
 			b.markStone("0,0", mark)
 			XCTAssertEqual(n.children.count, mark == .none ? 0 : 1)
 		}
+	}
+
+	func test_溶岩へ押すと沈んで床になる() {
+		let s = stage([".*.ll.", "......"])
+		var log = StoneLog(), w = at(s, 0, 0)
+		_ = log.push(&w, .right, in: "a", rules)
+		XCTAssertFalse(w.canStand(x2: 6, y2: 0))
+		XCTAssertEqual(log.push(&w, .right, in: "a", rules), .pushed(.init(stone: "0,1", to: "0,3", cells: 1, sinks: true)))
+		XCTAssertEqual([w.x2, w.y2], [4, 0], "勇者は石の居たセルへ")
+		XCTAssertEqual(log.positions(in: "a"), [:])
+		XCTAssertEqual(log.sunk(in: "a"), ["0,1": "0,3"])
+		XCTAssertEqual(log.occupied(in: "a"), [])
+		XCTAssertTrue(w.canStand(x2: 2, y2: 0), "石の元のセルも床のまま")
+		XCTAssertTrue(w.canStand(x2: 6, y2: 0))
+		XCTAssertFalse(w.canStand(x2: 8, y2: 0), "その先は溶岩")
+		XCTAssertEqual(log.push(&w, .right, in: "a", rules), .noStone, "沈んだ石は押せない")
+		// 元のセルへ向かって歩いても、そこに石は無い
+		var back = at(s, 4, 0)
+		back.cleared = log.opened(in: "a")
+		XCTAssertEqual(log.push(&back, .left, in: "a", rules), .noStone)
+	}
+
+	func test_2つ目の石は足場の上を通ってその先へ沈む() {
+		let s = stage([".*.*ll#"])
+		var log = StoneLog(), w = at(s, 4, 0)
+		XCTAssertEqual(log.push(&w, .right, in: "a", rules), .pushed(.init(stone: "0,3", to: "0,4", cells: 1, sinks: true)))
+		w.x2 = 0
+		for (to, sinks) in [("0,2", false), ("0,3", false), ("0,4", false), ("0,5", true)] {
+			XCTAssertEqual(log.push(&w, .right, in: "a", rules), .pushed(.init(stone: "0,1", to: to, cells: 1, sinks: sinks)))
+		}
+		XCTAssertTrue(w.step(.right))
+		XCTAssertEqual(log.opened(in: "a"), ["0,1", "0,3", "0,4", "0,5"])
+	}
+
+	func test_氷から滑った石と敵の押す石は沈まない() {
+		var log = StoneLog(), w = at(stage([".*..l"], ice: ["0,2", "0,3"]), 0, 0)
+		XCTAssertEqual(log.push(&w, .right, in: "a", rules), .pushed(.init(stone: "0,1", to: "0,3", cells: 2)))
+		var foe = StoneLog(), hero = at(stage([".*l..."]), 10, 0)
+		XCTAssertNil(foe.enemyPush(from: HalfPos(x2: 0, y2: 0), .right, others: [], hero: &hero, in: "a", rules))
+		XCTAssertEqual(foe, StoneLog())
+	}
+
+	func test_沈んだ石はボタンに載らず画面を出ると溶岩も戻る() {
+		// 全部のボタンに載ると固まる∴ボタンを2つにして、載った石を沈める
+		let two = stage([".*Sl", "S..."]), keep = stage([".*l."], keep: true)
+		var log = StoneLog(), w = at(two, 0, 0)
+		_ = push(&log, &w, [.right, .right])
+		XCTAssertEqual(log.holding(in: "a", two, t), [])
+		XCTAssertFalse(log.isLocked("a"))
+		log.left("a", two)
+		XCTAssertEqual(log, StoneLog())
+		XCTAssertEqual(log.opened(in: "a"), [])
+		var k = at(keep, 0, 0)
+		_ = log.push(&k, .right, in: "k", rules)
+		log.left("k", keep)
+		XCTAssertEqual(log.sunk(in: "k"), ["0,1": "0,2"])
+	}
+
+	func test_決まったセルに乗ると石が固まる() {
+		let s = stage([".*l..", "....."], lockAt: ["0,3"])
+		var log = StoneLog(), w = at(s, 0, 0)
+		_ = log.push(&w, .right, in: "a", rules)
+		XCTAssertFalse(log.stepped(w, in: "a"))
+		w.x2 = 6
+		XCTAssertTrue(log.stepped(w, in: "a"))
+		XCTAssertFalse(log.stepped(w, in: "a"), "知らせるのは1度だけ")
+		XCTAssertTrue(log.isLocked("a"))
+		log.left("a", s)
+		XCTAssertEqual(log.opened(in: "a"), ["0,1", "0,2"], "足場が残る")
+		XCTAssertFalse(log.stepped(at(stage(["....."]), 6, 0), in: "b"))
+	}
+
+	func test_足場の上から続きから() throws {
+		let s = stage([".*l."]), map = MapFile(startPos: .init(layer: "f", stage: "9,9", row: 0, col: 0), layers: ["f": .init(stages: ["0,0": s])])
+		var save = SaveData(), w = at(s, 0, 0)
+		_ = save.stones.push(&w, .right, in: "f/0,0", rules)
+		save.place = .init(layer: "f", stage: "0,0", x2: 4, y2: 0, dir: .right)
+		let read = try JSONDecoder().decode(SaveData.self, from: JSONEncoder().encode(save))
+		XCTAssertEqual(read, save)
+		XCTAssertEqual(read.walker(in: map, rules: rules)?.walker.x2, 4)
+		// 沈む石を足す前の記録
+		let old = try JSONDecoder().decode(StoneLog.self, from: Data(##"{"moved":{"a":{"0,1":"0,2"}},"locked":["a"]}"##.utf8))
+		XCTAssertEqual(old.positions(in: "a"), ["0,1": "0,2"])
+		XCTAssertTrue(old.isLocked("a"))
+		XCTAssertEqual(old.sunk(in: "a"), [:])
+	}
+
+	func test_沈んだ石の絵() throws {
+		let json = ##"{"looks":[{"obj":["block","block"],"stateful":1},{"obj":["water","lava"],"stateful":0}],"stages":{"s":{"rows":1,"cols":2,"cells":[[0,1]]}}}"##
+		let file = try JSONDecoder().decode(CellsFile.self, from: Data(json.utf8))
+		let atlas = try SpriteAtlas(bundle: Bundle(for: GameScene.self))
+		for mire in [false, true] {
+			let b = BoardNode(stage: try XCTUnwrap(file.stages["s"]), looks: file.looks, atlas: atlas, cell: 32)
+			let n = try XCTUnwrap(b.objNode(r: 0, c: 0))
+			b.markStone("0,0", .onButton)
+			b.sinkStone("0,0", r: 0, c: 1, mire: mire)
+			let crust = try XCTUnwrap(b.childNode(withName: "crust") as? SKSpriteNode)
+			XCTAssertEqual(n.position, b.center(r: 0, c: 1))
+			XCTAssertEqual(crust.position, n.position)
+			XCTAssertLessThan(crust.zPosition, n.zPosition)
+			XCTAssertGreaterThan(crust.zPosition, try XCTUnwrap(b.objNode(r: 0, c: 1)).zPosition, "溶岩の上に敷く")
+			XCTAssertEqual(n.children.count, 0, "ボタンの印は消える")
+		}
+		// 届くまでは溶岩のまま
+		let b = BoardNode(stage: try XCTUnwrap(file.stages["s"]), looks: file.looks, atlas: atlas, cell: 32)
+		b.sinkStone("0,0", r: 0, c: 1, mire: false, seconds: 0.5)
+		XCTAssertNil(b.childNode(withName: "crust"))
+	}
+
+	func test_実データ_溶岩と底なし沼() throws {
+		func load<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
+			let url = try XCTUnwrap(Bundle(for: GameScene.self).url(forResource: name, withExtension: "json"))
+			return try JSONDecoder().decode(type, from: Data(contentsOf: url))
+		}
+		let map = try load(MapFile.self, "map"), rules = try load(WalkRules.self, "rules")
+		let s = try XCTUnwrap(map.layers["dungeon_4"]?.stages["2,0"])
+		var w = Walker(stage: s, rules: rules, row: 8, col: 1), log = StoneLog()
+		/// (行,列) に立って d へ n 回押す。最後の1回で沈むか
+		func push(_ r: Int, _ c: Int, _ d: Dir, _ n: Int, sinks: Bool) {
+			XCTAssertTrue(w.canStand(x2: c * 2, y2: r * 2), "\(r),\(c)")
+			(w.x2, w.y2) = (c * 2, r * 2)
+			for i in 1...n {
+				guard case let .pushed(p) = log.push(&w, d, in: "d", rules) else { return XCTFail("押せない \(r),\(c) \(d) \(i)") }
+				XCTAssertEqual(p.sinks, sinks && i == n)
+			}
+		}
+		push(8, 1, .up, 3, sinks: true)
+		push(6, 10, .left, 2, sinks: false)
+		push(5, 7, .down, 1, sinks: false)
+		push(7, 8, .left, 6, sinks: false)
+		push(8, 1, .up, 4, sinks: true)
+		for _ in 1...4 { XCTAssertTrue(w.step(.up)) }
+		XCTAssertEqual([w.x2, w.y2], [2, 4], "溶岩の向こう岸")
+
+		let swamp = try XCTUnwrap(map.layers["dungeon_8"]?.stages["2,4"])
+		XCTAssertEqual(swamp.bgTiles?["5,3"], rules.stones.mud)
+		XCTAssertNotEqual(s.bgTiles?["4,1"], rules.stones.mud)
+		XCTAssertEqual(swamp.lockStonesAt, ["7,6", "8,6"])
 	}
 
 	func test_実データ_第1ダンジョンの石とボタン() throws {

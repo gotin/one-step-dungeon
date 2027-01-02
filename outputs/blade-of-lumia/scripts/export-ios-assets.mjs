@@ -175,6 +175,10 @@ part('bush', 'bush');
 // 鍵の数と知らせの絵（段19）
 part('key', 'key');
 
+// 溶岩・底なし沼に沈んだ石の下に敷く絵（段22-2・game/render-board.js の lavaCooledAt の分岐）
+part('cooledCrust', 'cooledCrust');
+part('cooledCrust', 'mireCrust');
+
 // 未読の目的地の吹き出し（段13）
 part('markBubble', 'markBubble');
 
@@ -346,7 +350,7 @@ const rules = {
 		red: TILE.SWITCH_RED, blue: TILE.SWITCH_BLUE, gateRed: TILE.GATE_RED, gateBlue: TILE.GATE_BLUE,
 	},
 	// 押す石（段22・決まりは iPhone 版の Stones.swift）。stops＝歩けるけれど石は入れない（game/player.js stoneCanEnter）
-	stones: { tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, pushMs: STONE_PUSH_COOLDOWN_MS },
+	stones: { tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: STONE_PUSH_COOLDOWN_MS },
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない

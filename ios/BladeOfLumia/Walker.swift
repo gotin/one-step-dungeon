@@ -26,6 +26,8 @@ struct MapFile: Decodable {
 		var links: [Link]? = nil
 		/// 動かした石が、画面を出ても戻らない部屋（段22）
 		var keepStonesOnExit: Bool? = nil
+		/// 乗ると石が固まるセル（段22-2）
+		var lockStonesAt: [String]? = nil
 
 		/// 盤の外は nil
 		func tile(_ r: Int, _ c: Int) -> String? {
@@ -75,7 +77,7 @@ struct WalkRules: Decodable {
 	/// スイッチ類と門（段21）
 	var switches = SwitchTiles(button: "S", lever: "Y", gate: "T", tide: "=", red: "[", blue: "]", gateRed: "(", gateBlue: ")")
 	/// 押す石（段22）
-	var stones = StoneRules(tile: "*", stops: ["[", "]", "B"], ice: "k", pushMs: 600)
+	var stones = StoneRules(tile: "*", stops: ["[", "]", "B"], ice: "k", lava: "l", mud: "w", pushMs: 600)
 	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
 	var shotWalls: [String] = []
 	/// 飛ぶ敵が越えるタイル（段15）＝水・溶岩・空
@@ -135,7 +137,7 @@ struct Walker {
 	let stage: MapFile.Stage
 	private let blocked: Set<String>
 	private let airOver: Set<String>
-	/// 切った茂み・開いた扉・開いた門のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors・ss.openGates）
+	/// 切った茂み・開いた扉・開いた門・石が沈んだ溶岩のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors・ss.openGates）
 	var cleared: Set<String> = []
 	/// 動かした石が今いるセル＝歩けない（cleared より強い）
 	var stones: Set<String> = []

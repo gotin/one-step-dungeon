@@ -80,7 +80,7 @@ struct SaveData: Codable, Equatable {
 			let id = "\(p.layer)/\(p.stage)"
 			var w = Walker(stage: st, rules: rules, x2: p.x2, y2: p.y2, dir: p.dir)
 			w.cleared = (cutBushes[id] ?? []).union(keys.opened(in: id))
-				.union(switches.openGates(in: id, st, rules.switches, pressed: stones.holding(in: id, st, rules.switches))).union(stones.vacated(in: id))
+				.union(switches.openGates(in: id, st, rules.switches, pressed: stones.holding(in: id, st, rules.switches))).union(stones.opened(in: id))
 			w.stones = stones.occupied(in: id)
 			if w.canStand(x2: p.x2, y2: p.y2) { return (p.layer, p.stage, w) }
 		}

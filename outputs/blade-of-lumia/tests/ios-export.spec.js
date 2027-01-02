@@ -444,7 +444,7 @@ test('⑫ 門の開いた姿とスイッチのつながり・スイッチで現�
 
 // ⑬ 押す石（段22）
 test('⑬ 石の決まりと、床ボタン・石で現れる物が元のデータと同じ', () => {
-	expect(out.rules.stones).toEqual({ tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, pushMs: C.STONE_PUSH_COOLDOWN_MS });
+	expect(out.rules.stones).toEqual({ tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: C.STONE_PUSH_COOLDOWN_MS });
 	const count = { allSwitchesOn: 0, stonesPlaced: 0, stones: 0 };
 	for (const [id, st] of Object.entries(out.cells.stages)) {
 		const [layerKey, stageKey] = id.split('/');
@@ -466,4 +466,8 @@ test('⑬ 石の決まりと、床ボタン・石で現れる物が元のデー�
 		}
 	}
 	expect([count.allSwitchesOn, count.stonesPlaced, count.stones > 90]).toEqual([3, 10, true]);
+	// 段22-2：沈んだ石の下に敷く絵・乗ると石が固まるセル
+	expect(out.sprites.sprites.cooledCrust).toBeTruthy();
+	for (const pal of ['cooledCrust', 'mireCrust']) expect(out.sprites.palettes[pal], pal).toEqual(PAL[pal]);
+	expect(out.map.layers.dungeon_8.stages['2,4'].lockStonesAt).toEqual(['7,6', '8,6']);
 });

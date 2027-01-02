@@ -121,6 +121,8 @@ final class GameScene: SKScene {
 	private var lastPushAt: TimeInterval = -.infinity
 	/// 石を押して歩く絵が終わる時刻
 	private var pushWalkUntil: TimeInterval = -.infinity
+	/// 石が沈むのを見せ終わる時刻（それまで歩かない・向きも変えない）
+	private var sinkShownUntil: TimeInterval = -.infinity
 
 	// MARK: 段17 道具
 	private var tools = HeldTools()
@@ -596,6 +598,10 @@ final class GameScene: SKScene {
 			let p = at.split(separator: ",").compactMap { Int($0) }
 			b.moveStone(origin, r: p[0], c: p[1])
 		}
+		for (origin, at) in stones.sunk(in: stageId) {
+			let p = at.split(separator: ",").compactMap { Int($0) }
+			b.sinkStone(origin, r: p[0], c: p[1], mire: isMire(at))
+		}
 		showSwitches()
 		placeHero(animated: false)
 		enemyNodes = [:]
@@ -695,7 +701,7 @@ final class GameScene: SKScene {
 		}
 		// 構えている間は歩かない・向きも変えない（Web 版 movePlayer の _atkUntil）
 		guard !isTransitioning, !swordClock.posing(at: currentTime), var w = walker, let d = held else { return }
-		guard currentTime - lastStepAt >= stepSeconds else { return }
+		guard currentTime - lastStepAt >= stepSeconds, currentTime >= sinkShownUntil else { return }
 		lastStepAt = currentTime
 		keyboard?.useTap()
 		switch pushStone(&w, d) {
@@ -717,6 +723,7 @@ final class GameScene: SKScene {
 
 	/// 1歩進んだ後＝着いたセルの物と、画面の端・入口を見る
 	private func afterStep() {
+		if let walker, stones.stepped(walker, in: stageId) { showStoneMarks() }
 		if pressedButtons != shownPressed { refreshSwitches() }
 		if !pickUpFloorItem(), !openChest() { pickUpDrop() }
 		checkStageTransition()
@@ -736,7 +743,12 @@ final class GameScene: SKScene {
 		let walk = wait - 0.06
 		pushWalkUntil = now + walk
 		placeHero(animated: true, seconds: walk)
-		slideStone(p, seconds: walk + Double(p.cells - 1) * 0.09)
+		if p.sinks {
+			sinkShownUntil = now + walk + 0.6
+			sinkStone(p, seconds: walk)
+		} else {
+			slideStone(p, seconds: walk + Double(p.cells - 1) * 0.09)
+		}
 		blockHaptic.impactOccurred()
 		return out
 	}
@@ -746,6 +758,20 @@ final class GameScene: SKScene {
 		board?.moveStone(p.stone, r: to[0], c: to[1], seconds: seconds, slides: p.cells > 1)
 		updateWalkable()
 		showStoneMarks()
+	}
+
+	/// 底なし沼＝下地が泥の溶岩
+	private func isMire(_ key: String) -> Bool { rules.map { walker?.stage.bgTiles?[key] == $0.stones.mud } ?? false }
+
+	/// 石を溶岩・底なし沼へ落とす。届くまでは元の絵のまま、届いたら足場の絵に替えて知らせる
+	private func sinkStone(_ p: StoneLog.Push, seconds: TimeInterval) {
+		let to = p.to.split(separator: ",").compactMap { Int($0) }, mire = isMire(p.to)
+		updateWalkable()
+		showStoneMarks()
+		board?.sinkStone(p.stone, r: to[0], c: to[1], mire: mire, seconds: seconds) { [weak self] in
+			self?.hurtHaptic.impactOccurred()
+			self?.messageBar?.show(mire ? "石が泥に沈み、足場になった" : "石が溶岩に沈み、冷えて固まった", seconds: 1.4)
+		}
 	}
 
 	private func showStoneMarks() {
@@ -1279,7 +1305,7 @@ final class GameScene: SKScene {
 		}, open: { [layerName, cutBushes, keyRing, switches, stones] key in
 			let id = "\(layerName)/\(key)"
 			let gates = layer.stages[key].map { switches.openGates(in: id, $0, rules.switches, pressed: stones.holding(in: id, $0, rules.switches)) } ?? []
-			return (cutBushes[id] ?? []).union(keyRing.opened(in: id)).union(gates).union(stones.vacated(in: id))
+			return (cutBushes[id] ?? []).union(keyRing.opened(in: id)).union(gates).union(stones.opened(in: id))
 		})
 		switch travel.resolve(stageKey: stageKey, walker: w) {
 		case nil:
@@ -1485,7 +1511,7 @@ final class GameScene: SKScene {
 	}
 
 	/// 歩けるようになったセル＝上の openCells と、開いた扉・門（また閉じる・絵が残る＝描かない物には入れない）
-	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)).union(openGates).union(stones.vacated(in: stageId)) }
+	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)).union(openGates).union(stones.opened(in: stageId)) }
 
 	/// 歩けるセルを勇者に渡し直す。先に作ってから渡す＝walkableCells も walker を読む∴1つの文で書くと排他違反で落ちる
 	private func updateWalkable() {
