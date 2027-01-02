@@ -293,6 +293,7 @@ final class GameScene: SKScene {
 		for e in field?.enemies ?? [] {
 			let n = EnemyNode(meta: e.meta, atlas: atlas, cell: cell)
 			n.setAnimFrame(animFrame)
+			if let walker { n.flipX = e.facesLeft(toward: walker.pos) }
 			n.place(e.pos, on: b, animated: false)
 			b.addChild(n)
 			enemyNodes[e.id] = n
@@ -547,6 +548,7 @@ final class GameScene: SKScene {
 				updateShot(shot, seconds: tick)
 			}
 		}
+		for e in field?.enemies ?? [] { enemyNodes[e.id]?.flipX = e.facesLeft(toward: walker.pos) }
 		// 槍は敵が動いた後に飛ぶ（Web 版 gameTick の順＝投げた刻みから進む）
 		for event in shots.tick(hero: walker, blockedBy: shotWalls) {
 			switch event {

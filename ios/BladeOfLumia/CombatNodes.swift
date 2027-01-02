@@ -20,8 +20,15 @@ final class EnemyNode: SKSpriteNode {
 
 	required init?(coder: NSCoder) { fatalError() }
 
+	private var animFrame = 0
+	/// 横向きの絵の左右反転（勇者が左に居る）
+	var flipX = false {
+		didSet { if flipX != oldValue { setAnimFrame(animFrame) } }
+	}
+
 	func setAnimFrame(_ f: Int) {
-		texture = atlas.texture(meta.sprite, palette: meta.pal, frame: f)
+		animFrame = f
+		texture = atlas.texture(meta.sprite, palette: meta.pal, frame: f, flipX: flipX)
 	}
 
 	func place(_ p: HalfPos, on board: BoardNode, animated: Bool) {
