@@ -4,7 +4,7 @@
 //   ・キャラが重なるセル（x が半端なら左右2列・y が半端なら上下2行）がすべて歩けるなら進める
 //   ・歩けないセル＝FOOT_SOLID_TILES・水（tiles でも bgTiles でも）・始めは閉じている開閉タイル・鍵扉
 //   ・盤の外のセルは「画面の端」＝歩ける（Web 版 isPassable と同じ）。出た後の行き先は StageTravel が決める
-// 状態のうち切った茂み（cleared）は段6で足した。開いた門・押した石と、はしご・羽衣は後の段で足す。
+// 状態のうち切った茂み（cleared）は段6、開いた鍵扉は段19で足した。開いた門・押した石と、はしご・羽衣は後の段で足す。
 
 import Foundation
 
@@ -57,6 +57,8 @@ struct WalkRules: Decodable {
 	/// 床の地図・コンパス（段18）
 	var mapItem: String = "m"
 	var compassItem: String = "n"
+	/// 床の鍵（段19）
+	var keyItem: String = "K"
 	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
 	var shotWalls: [String] = []
 	/// 飛ぶ敵が越えるタイル（段15）＝水・溶岩・空
@@ -116,7 +118,7 @@ struct Walker {
 	let stage: MapFile.Stage
 	private let blocked: Set<String>
 	private let airOver: Set<String>
-	/// 切った茂みのセル（"行,列"）＝歩ける（Web 版 ss.cutBushes）
+	/// 切った茂み・開いた扉のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors）
 	var cleared: Set<String> = []
 
 	init(stage: MapFile.Stage, rules: WalkRules, row: Int, col: Int) {
@@ -156,12 +158,14 @@ struct Walker {
 
 	/// 半マス単位の位置 (x2, y2) に体を置けるか＝重なるセルがすべて歩けるか（flying＝飛んで居られるか）
 	func canStand(x2: Int, y2: Int, flying: Bool = false) -> Bool {
+		Self.cells(x2: x2, y2: y2).allSatisfy { flying ? cellFlyable($0.r, $0.c) : cellWalkable($0.r, $0.c) }
+	}
+
+	/// 半マス単位の位置 (x2, y2) に置いた体が重なるセル
+	static func cells(x2: Int, y2: Int) -> [(r: Int, c: Int)] {
 		let c0 = Int(floor(Double(x2) / 2)), c1 = x2 % 2 == 0 ? c0 : c0 + 1
 		let r0 = Int(floor(Double(y2) / 2)), r1 = y2 % 2 == 0 ? r0 : r0 + 1
-		for r in r0...r1 {
-			for c in c0...c1 where !(flying ? cellFlyable(r, c) : cellWalkable(r, c)) { return false }
-		}
-		return true
+		return (r0...r1).flatMap { r in (c0...c1).map { (r, $0) } }
 	}
 
 	/// 1歩（半マス）。向きは進めなくても変わる（Web 版 movePlayer と同じ）。進めたら true。

@@ -1,10 +1,10 @@
-// 段9：床に落ちている物を拾う決まり（移したのは剣・ルピー〈段10〉・回復薬〈段17〉・地図とコンパス〈段18〉）。描画から切り離す（XCTest で確かめられるように）。
+// 段9：床に落ちている物を拾う決まり（移したのは剣・ルピー〈段10〉・回復薬〈段17〉・地図とコンパス〈段18〉・鍵〈段19〉）。描画から切り離す（XCTest で確かめられるように）。
 // Web 版 game/player.js handleTileEvent の ITEM_SWORD・equipSwordTier と同じ：
 //   ・歩くたびに「今いるセル」を見る。セルの丸めは toTileIndex(v) = floor(v + 0.5)
 //     ∴下から近づくと1マスぶん重なったとき、上から近づくと半マス重なったときに拾う（Web 版と同じ非対称）
 //   ・段階は床の指定（floorItems の swordTier・無ければ 0＝木の剣）。今の剣と同じか下なら持ち替えない（拾った物は消える）
 //   ・剣が無いあいだは振れない（readySwing の「剣を持っていない！」）
-// まだ移していない物：盾・防具・鍵・矢束などほかの床の物・音・セーブ。
+// まだ移していない物：盾・防具・矢束などほかの床の物・音・セーブ。
 
 import Foundation
 
@@ -47,6 +47,15 @@ enum FloorItems {
 			  let id = rules.potionItems[w.stage.tiles[r][c]] else { return nil }
 		return (r, c, id)
 	}
+
+	/// 勇者が今いるセルに、まだ拾っていない鍵があればそのセルを返す（段19）。hidden＝条件がそろうまで見えない物のセル（踏んでも拾えない）
+	static func key(under w: Walker, rules: WalkRules, picked: Set<String>, hidden: Set<String>) -> String? {
+		let r = Sword.tileIndex(w.y2), c = Sword.tileIndex(w.x2), key = "\(r),\(c)"
+		guard r >= 0, r < w.stage.rows, c >= 0, c < w.stage.cols, w.stage.tiles[r][c] == rules.keyItem,
+			  !picked.contains(key), !hidden.contains(key) else { return nil }
+		return key
+	}
+
 	/// 勇者が今いるセルに、まだ拾っていない地図かコンパスがあればそのセルと種類を返す（段18）
 	static func chart(under w: Walker, rules: WalkRules, picked: Set<String>) -> (r: Int, c: Int, kind: HeldCharts.Kind)? {
 		let r = Sword.tileIndex(w.y2), c = Sword.tileIndex(w.x2)

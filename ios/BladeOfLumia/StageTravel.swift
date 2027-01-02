@@ -21,6 +21,8 @@ struct StageTravel {
 
 	let layer: MapFile.Layer
 	let rules: WalkRules
+	/// 画面 "列,行" → 今は開いているセル（切った茂み・開いた扉）＝着地できる
+	var open: (String) -> Set<String> = { _ in [] }
 
 	/// 画面 key の上で walker が画面の外へ出ているなら、移り先か戻し先を返す。出ていなければ nil
 	func resolve(stageKey: String, walker w: Walker) -> Result? {
@@ -52,21 +54,17 @@ struct StageTravel {
 		case .left: x2 = (dest.cols - 1) * 2
 		case .right: x2 = 0
 		}
-		if arrivalIsWall(dest, x2: x2, y2: y2) { return back }
+		if arrivalIsWall(dest, x2: x2, y2: y2, open: open(nextKey)) { return back }
 		return .move(stage: nextKey, x2: x2, y2: y2)
 	}
 
 	/// 着地の足元に立てない物があるか（Web 版 arrivalIsWall。盤の外のセルは見ない）
-	func arrivalIsWall(_ st: MapFile.Stage, x2: Int, y2: Int) -> Bool {
+	func arrivalIsWall(_ st: MapFile.Stage, x2: Int, y2: Int, open: Set<String> = []) -> Bool {
 		let blocked = rules.arrivalBlocked
-		let c0 = Int(floor(Double(x2) / 2)), c1 = x2 % 2 == 0 ? c0 : c0 + 1
-		let r0 = Int(floor(Double(y2) / 2)), r1 = y2 % 2 == 0 ? r0 : r0 + 1
-		for r in r0...r1 {
-			for c in c0...c1 {
-				guard r >= 0, r < st.rows, c >= 0, c < st.cols else { continue }
-				if blocked.contains(st.tiles[r][c]) { return true }
-				if st.bgTiles?["\(r),\(c)"] == rules.water { return true }
-			}
+		for (r, c) in Walker.cells(x2: x2, y2: y2) {
+			guard r >= 0, r < st.rows, c >= 0, c < st.cols else { continue }
+			if blocked.contains(st.tiles[r][c]), !open.contains("\(r),\(c)") { return true }
+			if st.bgTiles?["\(r),\(c)"] == rules.water { return true }
 		}
 		return false
 	}

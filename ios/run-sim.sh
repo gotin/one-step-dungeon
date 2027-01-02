@@ -4,6 +4,7 @@
 #   2. ビルドする
 #   3. シミュレータ（既定＝iPhone 17 Pro）を起こしてアプリを入れ、起動する
 # 使い方：ios/run-sim.sh [シミュレータの名前] [アプリへ渡す起動引数…]
+# 例：ios/run-sim.sh -start dungeon_1/0,1/5/5 -keys 1   … 第1ダンジョンの鍵扉の前から、鍵を1個持って始める
 # 例：ios/run-sim.sh -dropAlways YES   … 敵と茂みから必ず落とし物が出る（引数の一覧＝GameScene.swift）
 set -euo pipefail
 
