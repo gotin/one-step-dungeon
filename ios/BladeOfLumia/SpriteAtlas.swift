@@ -76,15 +76,23 @@ final class SpriteAtlas {
 				bytes[o] = c.r; bytes[o + 1] = c.g; bytes[o + 2] = c.b; bytes[o + 3] = c.a
 			}
 		}
+		guard let t = SKTexture.pixels(bytes, width: s.w, height: s.h) else { return nil }
+		cache[key] = t
+		return t
+	}
+}
+
+extension SKTexture {
+	/// RGBA（乗算済みアルファ）の並びから作る。上の行から順・拡大は最近傍
+	static func pixels(_ bytes: [UInt8], width: Int, height: Int) -> SKTexture? {
 		guard let provider = CGDataProvider(data: Data(bytes) as CFData),
-			  let img = CGImage(width: s.w, height: s.h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: s.w * 4,
+			  let img = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
 								space: CGColorSpaceCreateDeviceRGB(),
 								bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
 								provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
 		else { return nil }
 		let t = SKTexture(cgImage: img)
 		t.filteringMode = .nearest
-		cache[key] = t
 		return t
 	}
 }

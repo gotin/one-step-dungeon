@@ -16,6 +16,7 @@
 //   ⑥: 会話（talks.json）が盤面の人・看板すべてにあり、台詞・版の並び・本文の絵が元のデータと同じ（段13）
 //   ⑦: 入口（enters.json）の行き先と、条件がそろうまで見えない物のセルが元のデータと同じ（段14）
 //   ⑧: 宝箱（chests.json）が盤面の宝箱すべてにあり、額・段階・開くかどうか・全滅で現れる物が元のデータと同じ（段16）
+//   ⑨: ポーズ画面の地図（maps.json）の色・通路の口・入口・ボスが Web 版の描き方と同じ（段18）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -25,11 +26,12 @@ import { tmpdir } from 'os';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { SPRITES, PAL } from '../shared/sprites.js';
-import { describeCell } from '../shared/cell-appearance.js';
+import { describeCell, cellGlanceColor } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import { TILE } from '../shared/tiles.js';
 import { SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX } from '../shared/items.js';
+import { layerEntranceStages } from '../shared/exits.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { NPC_SPRITE_MAP } from '../shared/npcs.js';
 import * as C from '../game/constants.js';
@@ -42,7 +44,7 @@ test.beforeAll(() => {
 	const dir = mkdtempSync(join(tmpdir(), 'ios-export-'));
 	execFileSync('node', [join(GAME_DIR, 'scripts/export-ios-assets.mjs'), dir]);
 	const read = (f) => JSON.parse(readFileSync(join(dir, f), 'utf8'));
-	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json'), enters: read('enters.json'), chests: read('chests.json') };
+	out = { map: read('map.json'), cells: read('cells.json'), sprites: read('sprites.json'), combat: read('combat.json'), rules: read('rules.json'), talks: read('talks.json'), enters: read('enters.json'), chests: read('chests.json'), maps: read('maps.json') };
 	// 地面の変種・継ぎ目の絵（grass@1 など）は describeCell が呼ばれたときに作られて SPRITES に
 	// 載る＝書き出しと同じく全画面で一度回してから突き合わせる
 	for (const [layerKey, layer] of Object.entries(out.map.layers)) {
@@ -280,7 +282,8 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 		}
 	}
 	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.boots, count.tool > 40, count.other > 20, rooms > 40]).toEqual([true, true, 8, true, 1, 1, true, true, true]);
-	expect(out.combat.armors).toEqual(ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })));
+	expect(out.combat.armors).toMatchObject(ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def, pal: t.pal })));
+	for (const a of out.combat.armors) expect(out.sprites.sprites[a.sprite] && out.sprites.palettes[a.pal], a.name).toBeTruthy();
 	expect(out.combat.shields).toEqual(SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })));
 	for (const id of ['healPotion', 'bigHealPotion']) {
 		const t = out.combat.tools[id];
@@ -289,4 +292,42 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 	}
 	expect(out.combat.heartPiecesPerHeart).toBe(HEART_PIECES_PER_HEART);
 	for (const s of ['shield', 'shieldSide', 'shieldBack', 'chest']) expect(out.sprites.sprites[s], s).toBeTruthy();
+});
+
+test('⑨ ポーズ画面の地図が Web 版の描き方と同じ', () => {
+	const withMap = Object.keys(out.map.layers).filter((k) => Object.values(out.map.layers[k].stages).some((st) => st.tiles.flat().includes(TILE.ITEM_DUNGEON_MAP)));
+	expect(Object.keys(out.maps.layers).sort()).toEqual(withMap.sort());
+	expect(withMap.length).toBe(10);
+	expect([out.rules.mapItem, out.rules.compassItem]).toEqual([TILE.ITEM_DUNGEON_MAP, TILE.ITEM_COMPASS]);
+	const passages = { open: 0, shut: 0 };
+	for (const id of withMap) {
+		const { stages, bossStage } = out.map.layers[id], got = out.maps.layers[id];
+		expect(Object.keys(got.glance ?? got.rooms).sort(), id).toEqual(Object.keys(stages).sort());
+		if (id === 'field') {
+			for (const [sk, st] of Object.entries(stages)) {
+				const want = st.tiles.flatMap((row, r) => row.map((t, c) => { const g = cellGlanceColor(st, r, c, t, id); return g.fg ?? g.base; }));
+				expect(got.glance[sk].map((i) => out.maps.colors[i]), sk).toEqual(want);
+			}
+			continue;
+		}
+		expect(stages[got.boss], id).toBeTruthy();
+		expect(got.boss).toBe(bossStage);
+		const entrances = Object.keys(got.rooms).filter((k) => got.rooms[k].entrance);
+		expect(entrances.sort(), id).toEqual([...layerEntranceStages(out.map, id)].sort());
+		expect(entrances.length, id).toBeGreaterThan(0);
+		// 辺の真ん中の2マス（縦の辺は行 4・5、横の辺は列 5・6）
+		for (const [sk, room] of Object.entries(got.rooms)) {
+			const [x, y] = sk.split(',').map(Number), t = stages[sk].tiles;
+			const want = {
+				right: !!stages[`${x + 1},${y}`] && !(t[4][11] === '#' && t[5][11] === '#'),
+				down: !!stages[`${x},${y + 1}`] && !(t[9][5] === '#' && t[9][6] === '#'),
+				left: !!stages[`${x - 1},${y}`] && !(t[4][0] === '#' && t[5][0] === '#'),
+				up: !!stages[`${x},${y - 1}`] && !(t[0][5] === '#' && t[0][6] === '#'),
+			};
+			expect(room, `${id} ${sk}`).toMatchObject(want);
+			for (const v of Object.values(want)) passages[v ? 'open' : 'shut']++;
+		}
+	}
+	expect(passages.open > 100 && passages.shut > 50, JSON.stringify(passages)).toBe(true);
+	for (const s of ['dmap', 'compass', 'heartQ1', 'heartQ2', 'heartQ3', 'swiftBoots']) expect(out.sprites.sprites[s], s).toBeTruthy();
 });

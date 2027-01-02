@@ -5,7 +5,7 @@
 // 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
 // 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
 // 宝箱に乗ると開く。敵を全滅させると現れる宝箱・入口もある（段16・Chests.swift）。
-// 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
+// 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
 import SpriteKit
 
@@ -27,12 +27,11 @@ final class GameScene: SKScene {
 	private var control: MoveControl?
 	/// 外付けキーボード（シミュレータでは Mac のキーボード）
 	private var keyboard: KeyboardControl?
-	private var styleButton: SKLabelNode?
 	private var touchOwners: [ObjectIdentifier: MoveControl] = [:]
 	/// 今の並べ方と、それを決めた島の側・幅（向きが変わったかを見る）
 	private var place: ScreenLayout?
 	private var island: (side: ScreenLayout.Island, inset: CGFloat) = (.none, 0)
-	private var shownButtons: Set<ScreenLayout.Button> { gear.buttons.union(tools.buttons) }
+	private var shownButtons: Set<ScreenLayout.Button> { gear.buttons.union(tools.buttons).union([.pause]) }
 
 	// MARK: 走るボタン
 	// 押している間だけ走る。疾風の靴を持つまで出さない（Web 版と同じ）
@@ -102,6 +101,16 @@ final class GameScene: SKScene {
 	/// 開いている道具の一覧と、そこで選んでいる道具（あいだは世界が止まる）
 	private var picker: ToolPickerNode?
 	private var pickerIndex = 0
+
+	// MARK: 段18 ポーズ画面・地図
+	private var chartsFile: ChartsFile?
+	private var charts = HeldCharts()
+	/// 行った画面（"層/列,行"）
+	private var visited: Set<String> = []
+	/// 開いているポーズ画面（あいだは世界が止まる）
+	private var pauseNode: PauseNode?
+	/// 最後に開いたタブ（覚えておく）
+	private var pauseTab = PauseTab(rawValue: UserDefaults.standard.string(forKey: "pauseTab") ?? "") ?? .items
 	private var shieldNode: ShieldNode?
 	private let blockHaptic = UIImpactFeedbackGenerator(style: .rigid)
 
@@ -147,6 +156,7 @@ final class GameScene: SKScene {
 			talkFile = try Self.decode(TalkFile.self, "talks")
 			enters = try Self.decode(EntersFile.self, "enters")
 			chests = try Self.decode(ChestsFile.self, "chests")
+			chartsFile = try Self.decode(ChartsFile.self, "maps")
 		} catch {
 			showError(error.localizedDescription)
 			return
@@ -168,18 +178,27 @@ final class GameScene: SKScene {
 		openIntro()
 		#if DEBUG
 		if UserDefaults.standard.bool(forKey: "openTools") { openPicker() }
+		if let t = UserDefaults.standard.string(forKey: "openPause").flatMap(PauseTab.init(rawValue:)) {
+			conversation = nil
+			dialogNode?.removeFromParent()
+			pauseTab = t
+			openPause()
+		}
 		#endif
 		keyboard = KeyboardControl { [weak self] in self?.keyPressed($0) }
 	}
 
 	private func keyPressed(_ press: KeyState.Press) {
 		if picker != nil { return keyInPicker(press) }
+		if pauseNode != nil { return keyInPause(press) }
 		switch press {
 		case .useTool:
 			useTool()
 		case .switchTool:
 			openPicker()
-		case .switchRelease, .cancel, .dir:
+		case .cancel:
+			openPause()
+		case .switchRelease, .nextTab, .dir:
 			break
 		case .action, .confirm:
 			if gameOverNode != nil {
@@ -207,6 +226,10 @@ final class GameScene: SKScene {
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
 	///   -tools id,id            … その道具を持って始める（例 healPotion,bigHealPotion）
 	///   -openTools YES          … 道具の一覧を開いて始める
+	///   -openPause items/map    … ポーズ画面を開いて始める（遊び始めの話は出ない）
+	///   -charts YES             … 全部の層の地図とコンパスを持って始める
+	///   -visited 数             … 今の層の画面を、左上から数えてその数だけ行ったことにする
+	///   -autoPause 秒           … その間隔でポーズ画面を開け閉めする
 	///   -autoTool 秒            … その間隔で道具を使う
 	///   -orientation left/right … 島が画面のその側に来る向きにする
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
@@ -215,6 +238,8 @@ final class GameScene: SKScene {
 	private var lastAutoSwing: TimeInterval = 0
 	private var autoRetry: TimeInterval = 0
 	private var autoTool: TimeInterval = 0
+	private var autoPause: TimeInterval = 0
+	private var lastAutoPause: TimeInterval = 0
 	private var lastAutoTool: TimeInterval = 0
 	private var dropAlways: String?
 	private var lastForced: DropKind = .heart
@@ -232,12 +257,16 @@ final class GameScene: SKScene {
 		autoSwing = d.double(forKey: "autoSwing")
 		autoRetry = d.double(forKey: "autoRetry")
 		autoTool = d.double(forKey: "autoTool")
+		autoPause = d.double(forKey: "autoPause")
 		dropAlways = d.string(forKey: "dropAlways")
 		let hp = d.integer(forKey: "hp")
 		if let combat, hp > 0, hp < combat.heroMaxHp { _ = health?.takeDamage(combat.heroMaxHp - hp, now: 0, invincibleMs: 0) }
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
 		gear.hasBoots = d.bool(forKey: "boots")
 		if let combat { for id in d.string(forKey: "tools")?.split(separator: ",") ?? [] { _ = tools.add(String(id), combat.tools) } }
+		if d.bool(forKey: "charts") { for id in chartsFile?.layers.keys.map({ $0 }) ?? [] { charts.add(.map, layer: id); charts.add(.compass, layer: id) } }
+		let seen = map?.layers[layerName]?.stages.keys.sorted { $0.split(separator: ",").reversed().compactMap { Int($0) }.lexicographicallyPrecedes($1.split(separator: ",").reversed().compactMap { Int($0) }) } ?? []
+		visited.formUnion(seen.prefix(d.integer(forKey: "visited")).map { "\(layerName)/\($0)" })
 		if let side = d.string(forKey: "orientation") {
 			let mask: UIInterfaceOrientationMask = side == "left" ? .landscapeRight : .landscapeLeft
 			view?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
@@ -299,16 +328,6 @@ final class GameScene: SKScene {
 		}
 		control?.zPosition = 200
 
-		let btn = SKLabelNode(text: "操作：\(style.label) ⇄")
-		btn.fontName = "HiraginoSans-W6"
-		btn.fontSize = 13
-		btn.fontColor = SKColor(white: 1, alpha: 0.75)
-		btn.horizontalAlignmentMode = .center
-		btn.position = CGPoint(x: place.right.midX, y: size.height - 40)
-		btn.zPosition = 200
-		addChild(btn)
-		styleButton = btn
-
 		// 右の空きのボタン＝右の親指（⑥ 横持ち）
 		swordTouches.removeAll()
 		dashTouches.removeAll()
@@ -319,6 +338,12 @@ final class GameScene: SKScene {
 		dashButton = nil
 		showDashButton()
 		updateToolButtons()
+		let pause = addButton(.pause, "", place).node
+		for x in [-5, 5] as [CGFloat] {
+			let bar = SKSpriteNode(color: SKColor(white: 1, alpha: 0.8), size: CGSize(width: 5, height: 17))
+			bar.position.x = x
+			pause.addChild(bar)
+		}
 
 		// 知らせ（Web 版 #msg-bar）は盤面の下の端に重ねる
 		let bar = MessageBar(atlas: atlas)
@@ -343,6 +368,7 @@ final class GameScene: SKScene {
 
 		if conversation != nil { showDialog() }
 		if picker != nil { showPicker() }
+		if pauseNode != nil { showPause() }
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
 		if gameOverNode != nil { showGameOver() }
 	}
@@ -456,6 +482,10 @@ final class GameScene: SKScene {
 		updateBlink()
 		guard gameOverNode == nil else { return }
 		#if DEBUG
+		if autoPause > 0, currentTime - lastAutoPause >= autoPause {
+			if lastAutoPause > 0 { if pauseNode == nil { openPause() } else { closePause() } }
+			lastAutoPause = currentTime
+		}
 		if autoTool > 0, currentTime - lastAutoTool >= autoTool {
 			if lastAutoTool > 0 { useTool() }
 			lastAutoTool = currentTime
@@ -465,7 +495,7 @@ final class GameScene: SKScene {
 			if conversation != nil { advanceDialog() } else { pressAction() }
 		}
 		#endif
-		guard conversation == nil, picker == nil else {
+		guard conversation == nil, picker == nil, pauseNode == nil else {
 			keyboard?.useTap()
 			return
 		}
@@ -522,6 +552,17 @@ final class GameScene: SKScene {
 			pickHaptic.notificationOccurred(.success)
 			messageBar?.show("\(tool.name)を手に入れた！", icons: [(tool.sprite, tool.pal)])
 			updateToolButtons()
+			return true
+		}
+		if let item = FloorItems.chart(under: walker, rules: rules, picked: picked) {
+			pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
+			board?.removeObj(r: item.r, c: item.c)
+			charts.add(item.kind, layer: layerName)
+			pickHaptic.notificationOccurred(.success)
+			switch item.kind {
+			case .map: messageBar?.show(layerName == "field" ? "ルミア地方の地図を手に入れた！" : "ダンジョンの地図を手に入れた！", icons: [("dmap", "dmap")])
+			case .compass: messageBar?.show("コンパスを手に入れた！", icons: [("compass", "compass")])
+			}
 			return true
 		}
 		guard let item = FloorItems.sword(under: walker, rules: rules, picked: picked),
@@ -636,7 +677,7 @@ final class GameScene: SKScene {
 		if shownButtons.contains(.switchTool) { toolNodes[.switchTool] = addButton(.switchTool, "替える", place).node }
 	}
 
-	private var canUseTools: Bool { !isTransitioning && gameOverNode == nil && conversation == nil && picker == nil }
+	private var canUseTools: Bool { !isTransitioning && gameOverNode == nil && conversation == nil && picker == nil && pauseNode == nil }
 
 	private func useTool() {
 		guard canUseTools, let combat, var h = health else { return }
@@ -706,7 +747,93 @@ final class GameScene: SKScene {
 			closePicker(equip: true)
 		case .cancel:
 			closePicker(equip: false)
-		case .useTool:
+		case .useTool, .nextTab:
+			break
+		}
+	}
+
+	// MARK: - ポーズ画面
+
+	private func openPause() {
+		guard canUseTools else { return }
+		talkHaptic.selectionChanged()
+		showPause()
+	}
+
+	private func showPause() {
+		pauseNode?.removeFromParent()
+		guard let atlas, let combat else { return }
+		var m = PauseModel()
+		m.tools = tools.ids.compactMap { id in combat.tools[id].map { ($0, tools.counts[id] ?? 0) } }
+		m.activeTool = tools.active.flatMap { tools.ids.firstIndex(of: $0) }
+		m.hearts = health?.hearts(hpPerHeart: combat.hpPerHeart) ?? []
+		m.pieces = heartPieces.count
+		m.piecesPerHeart = combat.heartPiecesPerHeart
+		m.rupees = rupees
+		m.sword = heldSword.isHeld ? combat.swords[heldSword.tier] : nil
+		m.armor = gear.armorTier >= 0 ? combat.armors[gear.armorTier] : nil
+		m.shield = gear.shieldTier >= 0 ? combat.shields[gear.shieldTier] : nil
+		if let s = combat.swords.first, let a = combat.armors.first, let d = combat.shields.first { m.lowest = (s, a, d) }
+		m.hasBoots = gear.hasBoots
+		m.controlStyle = style.label
+		if charts.maps.contains(layerName), let chartsFile, let stage = walker?.stage {
+			let here = visited.filter { $0.hasPrefix(layerName + "/") }.map { String($0.dropFirst(layerName.count + 1)) }
+			m.chart = ChartImage(chartsFile, layer: layerName, stage: stageKey, rows: stage.rows, cols: stage.cols,
+								 visited: Set(here), compass: charts.compasses.contains(layerName))
+		}
+		let n = PauseNode(m, tab: pauseTab, layout: PauseLayout(size: size, inset: island.inset, toolCount: m.tools.count),
+						  atlas: atlas, size: size, screenScale: view?.traitCollection.displayScale ?? 3)
+		addChild(n)
+		pauseNode = n
+	}
+
+	private func closePause() {
+		pauseNode?.removeFromParent()
+		pauseNode = nil
+		talkHaptic.selectionChanged()
+	}
+
+	private func selectPauseTab(_ tab: PauseTab) {
+		guard let n = pauseNode, n.tab != tab, tab == .items || charts.maps.contains(layerName) else { return }
+		pauseTab = tab
+		UserDefaults.standard.set(tab.rawValue, forKey: "pauseTab")
+		talkHaptic.selectionChanged()
+		showPause()
+	}
+
+	private func touchPause(_ n: PauseNode, at p: CGPoint) {
+		switch n.layout.hit(p, tab: n.tab) {
+		case let .tab(t):
+			selectPauseTab(t)
+		case .close:
+			closePause()
+		case let .tool(i):
+			if tools.select(i) { updateToolButtons() }
+			closePause()
+		case .controlStyle:
+			style = style.other
+			UserDefaults.standard.set(style.rawValue, forKey: "controlStyle")
+			layout()
+		case .nothing:
+			break
+		}
+	}
+
+	/// ポーズ画面を開いている間のキー（上下は、目的地の印を移す段のために空けておく）
+	private func keyInPause(_ press: KeyState.Press) {
+		switch press {
+		case .cancel, .confirm:
+			closePause()
+		case .nextTab:
+			selectPauseTab(pauseNode?.tab == .items ? .map : .items)
+		case let .dir(d) where d == .left || d == .right:
+			guard pauseNode?.tab == .items, let active = tools.active, let i = tools.ids.firstIndex(of: active) else { return }
+			let n = tools.ids.count
+			guard tools.select((i + (d == .right ? 1 : n - 1)) % n) else { return }
+			talkHaptic.selectionChanged()
+			updateToolButtons()
+			showPause()
+		default:
 			break
 		}
 	}
@@ -824,6 +951,7 @@ final class GameScene: SKScene {
 		drops.clear()
 		shots.clear()
 		shotLooks = [:]
+		visited.insert(stageId)
 		guard let walker, let combat else { return }
 		field = EnemyField(stage: walker.stage, rules: combat, defeated: defeats.defeated(in: stageId))
 	}
@@ -1125,12 +1253,7 @@ final class GameScene: SKScene {
 			// 会話中は画面のどこを押しても次へ（1度に複数の指が来ても1ページだけ）
 			if conversation != nil { advanceDialog(); return }
 			if let picker { touchPicker(picker, at: p); return }
-			if let btn = styleButton, btn.frame.insetBy(dx: -20, dy: -16).contains(p) {
-				style = style.other
-				UserDefaults.standard.set(style.rawValue, forKey: "controlStyle")
-				layout()
-				return
-			}
+			if let pauseNode { touchPause(pauseNode, at: p); return }
 			if let button = place?.button(at: p, among: shownButtons) {
 				switch button {
 				case .sword:
@@ -1145,6 +1268,9 @@ final class GameScene: SKScene {
 				case .switchTool:
 					openPicker()
 					if picker != nil { return }
+				case .pause:
+					openPause()
+					if pauseNode != nil { return }
 				}
 				continue
 			}

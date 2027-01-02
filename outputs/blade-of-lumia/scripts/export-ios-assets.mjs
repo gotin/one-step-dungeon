@@ -19,6 +19,8 @@
 //                    shared/exits.js が解決した答え＝id の対応づけを Swift へ移さない。
 //   ⑧ chests.json … 宝箱の中身と、敵の全滅で現れる物のセル（段16）。iPhone 版にまだ無い道具の宝箱は
 //                    ready = false（開けずに残す）＝道具を移した段で CHEST_KIND を足すと開くようになる。
+//   ⑨ maps.json … ポーズ画面の地図（段18）。field＝1マス1点の見取り図の色（shared/cell-appearance.js の
+//                    cellGlanceColor の答え）・ダンジョン＝部屋ごとの通路の口と入口の印・ボスの部屋。
 //   ③ sprites.json … 絵（SPRITES）とパレット（PAL）。フレームはパレット番号の格子を
 //                    1文字ずつ（0-9a-z＝36 色まで）並べた文字列にする。iPhone 版は起動時に
 //                    これから SKTexture を作る（画像にしない＝パレット違いを同じ格子に当てられる）。
@@ -29,7 +31,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describeCell } from '../shared/cell-appearance.js';
+import { describeCell, cellGlanceColor } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
@@ -40,8 +42,8 @@ import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { variantOptions, readEntryVariants } from '../shared/dialog-variants.js';
 import { normalizeDialogMarks, markId } from '../shared/marks.js';
-import { buildExitRegistry, resolveExit } from '../shared/exits.js';
-import { UI_ICON, iconInk, rewardIconKey } from '../shared/ui-icons.js';
+import { buildExitRegistry, resolveExit, layerEntranceStages } from '../shared/exits.js';
+import { UI_ICON, iconInk, rewardIconKey, tierIconSpec } from '../shared/ui-icons.js';
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
 	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
@@ -142,6 +144,15 @@ part('bush', 'bush');
 
 // 未読の目的地の吹き出し（段13）
 part('markBubble', 'markBubble');
+
+// ポーズ画面（段18）：地図・コンパス・かけらの集まり具合・疾風の靴
+for (const key of ['map', 'compass', 'heartQ1', 'heartQ2', 'heartQ3', 'swiftBoots']) part(UI_ICON[key].spr, UI_ICON[key].pal);
+const gearIcon = (kind, tier) => {
+	const { spr, pal } = tierIconSpec(kind, tier);
+	part(spr, pal);
+	return { sprite: spr, pal };
+};
+const armorTiers = ARMOR_TIERS.map((t, i) => ({ name: t.name, def: BASE_DEF + t.def, ...gearIcon('armor', i) }));
 
 // ── ⑧ 宝箱 ────────────────────────────────────────────────────
 // 盾を持った勇者の絵（段16）。形は段階で共通・色だけ替わる
@@ -285,6 +296,9 @@ const rules = {
 	rupeeItems: { [TILE.ITEM_RUPEE]: RUPEE_VALUE.rupee, [TILE.ITEM_RUPEE_LARGE]: RUPEE_VALUE.rupeeBlue },
 	// 床の回復薬 → 道具の id（同 ITEM_HEAL_POTION / ITEM_BIG_HEAL_POTION・段17）
 	potionItems: { [TILE.ITEM_HEAL_POTION]: 'healPotion', [TILE.ITEM_BIG_HEAL_POTION]: 'bigHealPotion' },
+	// 床の地図・コンパス（game/player.js pickDungeonItem・段18）
+	mapItem: TILE.ITEM_DUNGEON_MAP,
+	compassItem: TILE.ITEM_COMPASS,
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない
@@ -319,6 +333,43 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 // cooldownMs＝着いた直後に入り直さない時間（game/game.js mapEnterCooldownUntil の 1500。export されていない∴ spec で突き合わせる）
 console.log(write('enters.json', { version: 1, cooldownMs: 1500, stages: enterStages, hidden }));
 console.log(write('chests.json', { version: 1, stages: chestStages, killAll }));
+// ── ⑨ ポーズ画面の地図 ────────────────────────────────────────
+// 地図が床に落ちている層だけ＝ほかの層では地図が手に入らない。
+const glanceColors = [];
+const glanceIndex = new Map();
+function glanceColor(css) {
+	if (!glanceIndex.has(css)) { glanceIndex.set(css, glanceColors.length); glanceColors.push(css); }
+	return glanceIndex.get(css);
+}
+const layerMaps = {};
+for (const [layerKey, layer] of Object.entries(map.layers)) {
+	const all = Object.entries(layer.stages ?? {});
+	if (!all.some(([, st]) => st.tiles.flat().includes(TILE.ITEM_DUNGEON_MAP))) continue;
+	// 見取り図は field だけ（game/ui.js GLANCE_MAP_LAYERS）
+	if (layerKey === 'field') {
+		layerMaps[layerKey] = { title: 'ルミア地方の地図', glance: Object.fromEntries(all.map(([sk, st]) => [sk, st.tiles.flatMap((row, r) => row.map((t, c) => {
+			const { base, fg } = cellGlanceColor(st, r, c, t, layerKey);
+			return glanceColor(fg ?? base);
+		}))])) };
+		continue;
+	}
+	const entrances = layerEntranceStages(map, layerKey, registry);
+	layerMaps[layerKey] = {
+		title: 'ダンジョンマップ',
+		boss: layer.bossStage ?? null,
+		rooms: Object.fromEntries(all.map(([sk, { tiles: t }]) => {
+			const [x, y] = sk.split(',').map(Number);
+			// 隣に部屋があり、その辺の真ん中の2マスのどちらかが壁でなければ通路の口を描く（game/ui.js renderPauseRoomMap と同じ）
+			const open = (dx, dy, ...cells) => !!layer.stages[`${x + dx},${y + dy}`] && cells.some(([r, c]) => t[r][c] !== TILE.WALL);
+			return [sk, {
+				right: open(1, 0, [4, 11], [5, 11]), down: open(0, 1, [9, 5], [9, 6]),
+				left: open(-1, 0, [4, 0], [5, 0]), up: open(0, -1, [0, 5], [0, 6]),
+				entrance: entrances.has(sk),
+			}];
+		})),
+	};
+}
+console.log(write('maps.json', { version: 1, colors: glanceColors, layers: layerMaps }));
 // ── ⑤ 戦いの数値 ──────────────────────────────────────────────
 const enemies = {};
 for (const t of IOS_ENEMIES) {
@@ -355,7 +406,7 @@ console.log(write('combat.json', {
 	// 剣の段階。atk＝持ったときの勇者の攻撃力（game/player.js equipSwordTier の BASE_ATK + tier.atk）・bonus＝剣の分だけ
 	swords: SWORD_TIERS.map((t) => ({ name: t.name, atk: BASE_ATK + t.atk, bonus: t.atk, sprite: t.sprite, pal: t.pal })),
 	// 防具の守りは「受けるダメージから引く数」・盾は正面で防ぐだけ（段16）
-	armors: ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })),
+	armors: armorTiers,
 	shields: SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })),
 	heartPiecesPerHeart: HEART_PIECES_PER_HEART,
 	// 道具（段17）：名前・回復の量・持てる数・絵
