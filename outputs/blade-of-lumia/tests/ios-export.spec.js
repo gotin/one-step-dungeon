@@ -261,6 +261,7 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 				if (src.type === 'shield') expect(c.kind, at).toBe(SHIELD_TIERS[src.shieldTier].reflect ? 'other' : 'shield');
 				if ([src.type, src.item].includes('heartContainer')) expect(c.kind, at).toBe('heart');
 				if (src.item === 'heartPiece') expect(c.kind, at).toBe('heartPiece');
+				if (src.item === 'swiftBoots') expect(c.kind, at).toBe('boots');
 				expect(out.sprites.sprites[c.sprite], at).toBeTruthy();
 				expect(out.sprites.palettes[c.palette], at).toBeTruthy();
 			}
@@ -276,7 +277,7 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 			if (all && byKill.length) rooms++;
 		}
 	}
-	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.other > 50, rooms > 40]).toEqual([true, true, 8, true, 1, true, true]);
+	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.boots, count.other > 50, rooms > 40]).toEqual([true, true, 8, true, 1, 1, true, true]);
 	expect(out.combat.armors).toEqual(ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })));
 	expect(out.combat.shields).toEqual(SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })));
 	expect(out.combat.heartPiecesPerHeart).toBe(HEART_PIECES_PER_HEART);

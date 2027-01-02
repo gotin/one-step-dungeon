@@ -6,6 +6,7 @@
 //   ⑤ 盾は正面から来る槍だけ防ぐ・構えている間と盾なしは防がない
 //   ⑥ ハートの器で最大が増えて満タン・かけらは決まった数で器になる
 //   ⑦ 実データ：中身の段階が表の中にある・盾の段階0は渡せて、打ち返す盾は渡さない
+//   ⑧ 疾風の靴を持つまで走れず、走るボタンも出ない・実データ：靴の宝箱は開き、笛を移すまで隠れたまま
 
 import XCTest
 @testable import BladeOfLumia
@@ -72,6 +73,23 @@ final class ChestTests: XCTestCase {
 		XCTAssertEqual(h.hp, 4, "最低 1 は減る")
 	}
 
+	func test_靴を持つまで走れない_ボタンも出ない() throws {
+		var g = HeldGear()
+		XCTAssertFalse(g.dashes(pressed: true))
+		XCTAssertEqual(g.buttons, [.sword])
+		g.hasBoots = true
+		XCTAssertTrue(g.dashes(pressed: true))
+		XCTAssertFalse(g.dashes(pressed: false))
+		XCTAssertEqual(g.buttons, [.sword, .dash])
+
+		let chests = try load(ChestsFile.self, "chests"), enters = try load(EntersFile.self, "enters")
+		let boots = chests.stages.flatMap { id, cells in cells.filter { $0.value.kind == .boots }.map { (id, $0.key, $0.value.ready) } }
+		XCTAssertEqual(boots.count, 1)
+		XCTAssertEqual(boots.first?.0, "field/15,19")
+		XCTAssertEqual(boots.first?.2, true)
+		XCTAssertTrue(enters.hiddenCells(in: "field/15,19").contains("6,7"))
+	}
+
 	func test_盾は正面の槍だけ防ぐ() {
 		var g = HeldGear()
 		XCTAssertNil(g.guarding(.left, posing: false), "盾が無い")
@@ -113,6 +131,6 @@ final class ChestTests: XCTestCase {
 			}
 		}
 		XCTAssertEqual(chests.stages["dungeon_1/1,1"]?["3,5"]?.kind, .shield)
-		XCTAssertEqual(chests.stages["field/15,19"]?["6,7"]?.ready, false, "疾風の靴の宝箱は中身が決まるまで開かない")
+		XCTAssertEqual(chests.stages["field/15,19"]?["6,7"]?.ready, true, "疾風の靴の宝箱は開く")
 	}
 }
