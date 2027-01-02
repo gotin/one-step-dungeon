@@ -99,6 +99,9 @@ final class GameScene: SKScene {
 	// MARK: 段17 道具
 	private var tools = HeldTools()
 	private var toolNodes: [ScreenLayout.Button: SKNode] = [:]
+	/// 開いている道具の一覧と、そこで選んでいる道具（あいだは世界が止まる）
+	private var picker: ToolPickerNode?
+	private var pickerIndex = 0
 	private var shieldNode: ShieldNode?
 	private let blockHaptic = UIImpactFeedbackGenerator(style: .rigid)
 
@@ -163,15 +166,21 @@ final class GameScene: SKScene {
 		enterField()
 		layout()
 		openIntro()
+		#if DEBUG
+		if UserDefaults.standard.bool(forKey: "openTools") { openPicker() }
+		#endif
 		keyboard = KeyboardControl { [weak self] in self?.keyPressed($0) }
 	}
 
 	private func keyPressed(_ press: KeyState.Press) {
+		if picker != nil { return keyInPicker(press) }
 		switch press {
 		case .useTool:
 			useTool()
 		case .switchTool:
-			switchTool()
+			openPicker()
+		case .switchRelease, .cancel, .dir:
+			break
 		case .action, .confirm:
 			if gameOverNode != nil {
 				retry()
@@ -197,6 +206,7 @@ final class GameScene: SKScene {
 	///   -autoDash YES           … 走るボタンを押し続ける（靴が無くても走る）
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
 	///   -tools id,id            … その道具を持って始める（例 healPotion,bigHealPotion）
+	///   -openTools YES          … 道具の一覧を開いて始める
 	///   -autoTool 秒            … その間隔で道具を使う
 	///   -orientation left/right … 島が画面のその側に来る向きにする
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
@@ -332,6 +342,7 @@ final class GameScene: SKScene {
 		updateHearts()
 
 		if conversation != nil { showDialog() }
+		if picker != nil { showPicker() }
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
 		if gameOverNode != nil { showGameOver() }
 	}
@@ -454,7 +465,7 @@ final class GameScene: SKScene {
 			if conversation != nil { advanceDialog() } else { pressAction() }
 		}
 		#endif
-		guard conversation == nil else {
+		guard conversation == nil, picker == nil else {
 			keyboard?.useTap()
 			return
 		}
@@ -625,7 +636,7 @@ final class GameScene: SKScene {
 		if shownButtons.contains(.switchTool) { toolNodes[.switchTool] = addButton(.switchTool, "替える", place).node }
 	}
 
-	private var canUseTools: Bool { !isTransitioning && gameOverNode == nil && conversation == nil }
+	private var canUseTools: Bool { !isTransitioning && gameOverNode == nil && conversation == nil && picker == nil }
 
 	private func useTool() {
 		guard canUseTools, let combat, var h = health else { return }
@@ -644,11 +655,60 @@ final class GameScene: SKScene {
 		}
 	}
 
-	private func switchTool() {
-		guard canUseTools, let combat, tools.switchNext(), let tool = tools.active.flatMap({ combat.tools[$0] }) else { return }
+	/// 道具の一覧を開く（あいだは世界が止まる）
+	private func openPicker() {
+		guard canUseTools, tools.buttons.contains(.switchTool), let active = tools.active else { return }
+		pickerIndex = tools.ids.firstIndex(of: active) ?? 0
 		talkHaptic.selectionChanged()
-		updateToolButtons()
-		messageBar?.show("\(tool.name)", icons: [(tool.sprite, tool.pal)], seconds: 1.2)
+		showPicker()
+	}
+
+	private func showPicker() {
+		picker?.removeFromParent()
+		guard let atlas, let combat, let place else { return }
+		let n = ToolPickerNode(tools.ids.compactMap { combat.tools[$0] }, selected: pickerIndex, atlas: atlas, size: size,
+							   center: CGPoint(x: place.board.midX, y: place.board.midY))
+		addChild(n)
+		picker = n
+	}
+
+	/// 一覧を閉じる。equip＝選んでいる道具へ持ち替える
+	private func closePicker(equip: Bool) {
+		guard picker != nil else { return }
+		picker?.removeFromParent()
+		picker = nil
+		if equip, tools.select(pickerIndex) {
+			talkHaptic.selectionChanged()
+			updateToolButtons()
+		}
+	}
+
+	private func touchPicker(_ n: ToolPickerNode, at p: CGPoint) {
+		switch n.layout.hit(p) {
+		case let .slot(i):
+			pickerIndex = i
+			closePicker(equip: true)
+		case .outside:
+			closePicker(equip: false)
+		case .inside:
+			break
+		}
+	}
+
+	/// 一覧を開いている間のキー
+	private func keyInPicker(_ press: KeyState.Press) {
+		switch press {
+		case let .dir(d):
+			let n = tools.ids.count
+			pickerIndex = (pickerIndex + (d == .right || d == .down ? 1 : n - 1)) % n
+			picker?.select(pickerIndex)
+		case .switchRelease, .switchTool, .action, .confirm:
+			closePicker(equip: true)
+		case .cancel:
+			closePicker(equip: false)
+		case .useTool:
+			break
+		}
 	}
 
 	// MARK: - 落とし物
@@ -1064,6 +1124,7 @@ final class GameScene: SKScene {
 			}
 			// 会話中は画面のどこを押しても次へ（1度に複数の指が来ても1ページだけ）
 			if conversation != nil { advanceDialog(); return }
+			if let picker { touchPicker(picker, at: p); return }
 			if let btn = styleButton, btn.frame.insetBy(dx: -20, dy: -16).contains(p) {
 				style = style.other
 				UserDefaults.standard.set(style.rawValue, forKey: "controlStyle")
@@ -1082,7 +1143,8 @@ final class GameScene: SKScene {
 				case .useTool:
 					useTool()
 				case .switchTool:
-					switchTool()
+					openPicker()
+					if picker != nil { return }
 				}
 				continue
 			}

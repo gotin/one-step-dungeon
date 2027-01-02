@@ -3,8 +3,7 @@
 //   ・持てる数に上限がある（薬は小・大とも1本）。持てないときは拾わない＝宝箱も床の薬もその場に残る
 //   ・始めに手に入れた道具が選ばれる。後から手に入れても選んでいる物は変わらない
 //   ・体力が満タンなら薬は減らない。使い切ったら、残っている道具のうち先に手に入れた物を選ぶ
-// Web 版とわざと変えた所：「替える」は押すたびに次の道具へ替わる（Web 版は一覧から選ぶ）。
-//   道具が2種類のあいだはこの方が早い＝3つ目の道具を移す段で、一覧から指で選ぶ形にする。
+// 替えるのは一覧から選ぶ（ToolPicker.swift）。
 // 名前・回復の量・上限は combat.json（書き出し）から読む＝ここに写さない。
 
 import Foundation
@@ -49,10 +48,10 @@ struct HeldTools: Equatable {
 		return .healed
 	}
 
-	/// 次の道具へ替える。替わったら true
-	mutating func switchNext() -> Bool {
-		guard ids.count > 1, let active, let i = ids.firstIndex(of: active) else { return false }
-		self.active = ids[(i + 1) % ids.count]
+	/// 持っている道具のうち i 番目（手に入れた順）へ持ち替える。替わったら true
+	mutating func select(_ i: Int) -> Bool {
+		guard ids.indices.contains(i), ids[i] != active else { return false }
+		active = ids[i]
 		return true
 	}
 
