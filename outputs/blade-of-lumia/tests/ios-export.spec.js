@@ -29,7 +29,7 @@ import { describeCell } from '../shared/cell-appearance.js';
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import { TILE } from '../shared/tiles.js';
-import { SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX } from '../shared/items.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { NPC_SPRITE_MAP } from '../shared/npcs.js';
 import * as C from '../game/constants.js';
@@ -170,6 +170,7 @@ test('⑤ 戦いの数値が Web 版と同じ', () => {
 		expect(combatSrc, use).toContain(use);
 	}
 	expect(out.rules.rupeeItems).toEqual({ r: 1, R: 5 });
+	expect(out.rules.potionItems).toEqual({ 7: 'healPotion', 8: 'bigHealPotion' });
 	for (const p of ['rupee', 'rupeeBlue', 'bush']) expect(out.sprites.palettes[p], p).toBeTruthy();
 	for (const s of ['rupee', 'bush']) expect(out.sprites.sprites[s], s).toBeTruthy();
 	const initial = readFileSync(join(GAME_DIR, 'game/game.js'), 'utf8').match(/hp: (\d+), maxHp: (\d+), maxHearts: \d+,/);
@@ -261,6 +262,7 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 				if (src.type === 'shield') expect(c.kind, at).toBe(SHIELD_TIERS[src.shieldTier].reflect ? 'other' : 'shield');
 				if ([src.type, src.item].includes('heartContainer')) expect(c.kind, at).toBe('heart');
 				if (src.item === 'heartPiece') expect(c.kind, at).toBe('heartPiece');
+				if (/[hH]ealPotion$/.test(src.item ?? '')) expect([c.kind, c.item], at).toEqual(['tool', src.item]);
 				if (src.item === 'swiftBoots') expect(c.kind, at).toBe('boots');
 				expect(out.sprites.sprites[c.sprite], at).toBeTruthy();
 				expect(out.sprites.palettes[c.palette], at).toBeTruthy();
@@ -277,9 +279,14 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 			if (all && byKill.length) rooms++;
 		}
 	}
-	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.boots, count.other > 50, rooms > 40]).toEqual([true, true, 8, true, 1, 1, true, true]);
+	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.boots, count.tool > 40, count.other > 20, rooms > 40]).toEqual([true, true, 8, true, 1, 1, true, true, true]);
 	expect(out.combat.armors).toEqual(ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })));
 	expect(out.combat.shields).toEqual(SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })));
+	for (const id of ['healPotion', 'bigHealPotion']) {
+		const t = out.combat.tools[id];
+		expect([t.name, t.heal, t.max], id).toEqual([ITEM_META[id].name, ITEM_META[id].healAmount, ITEM_STACK_MAX[id]]);
+		expect(out.sprites.sprites[t.sprite] && out.sprites.palettes[t.pal], id).toBeTruthy();
+	}
 	expect(out.combat.heartPiecesPerHeart).toBe(HEART_PIECES_PER_HEART);
 	for (const s of ['shield', 'shieldSide', 'shieldBack', 'chest']) expect(out.sprites.sprites[s], s).toBeTruthy();
 });

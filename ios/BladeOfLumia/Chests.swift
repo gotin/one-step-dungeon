@@ -13,7 +13,7 @@ import Foundation
 
 struct ChestsFile: Decodable {
 	enum Kind: String, Decodable {
-		case rupee, heart, heartPiece, armor, shield, boots, other
+		case rupee, heart, heartPiece, armor, shield, boots, tool, other
 	}
 	struct Chest: Decodable {
 		let kind: Kind
@@ -25,6 +25,8 @@ struct ChestsFile: Decodable {
 		let palette: String
 		/// 中身の働きが iPhone 版にあるか
 		let ready: Bool
+		/// 道具の id（kind が tool のときだけ）
+		var item: String?
 	}
 	/// 画面 "層/列,行" → 宝箱のセル "行,列" → 中身
 	let stages: [String: [String: Chest]]
@@ -67,7 +69,7 @@ struct HeldGear: Equatable {
 	/// 走るボタンか Shift を押しているとき、走るか
 	func dashes(pressed: Bool) -> Bool { hasBoots && pressed }
 
-	/// 画面に出すボタン（道具はまだ移していない＝出さない）
+	/// 画面に出すボタン（道具のボタンは HeldTools）
 	var buttons: Set<ScreenLayout.Button> { hasBoots ? [.sword, .dash] : [.sword] }
 
 	func defense(_ rules: CombatRules) -> Int {

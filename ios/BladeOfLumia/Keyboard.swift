@@ -1,6 +1,7 @@
 // 外付けキーボードでの操作（シミュレータでは Mac のキーボードがこれになる）。画面のキーボードは出ない。
 // キーは Web 版 game/input.js と同じ：
 //   歩く＝矢印・WASD／走る＝Shift を押している間／剣・話す・読む＝スペース・Z／会話の次へ・倒れた後の「もう一度」＝スペース・Z・Enter
+//   道具を使う＝B／道具を替える＝X
 // 文字でなくキーの位置で読む（GCKeyboard）＝日本語入力がオンのままでも効く。
 // 短く叩いて1コマのうちに離しても、1歩（半マス）は必ず進む。
 // 2つの向きを同時に押したら、後から押した方へ歩く（離すと、まだ押している方へ戻る）。
@@ -9,13 +10,14 @@ import GameController
 
 /// 押しているキーの状態。入力の受け取りから切り離す（XCTest で確かめられるように）
 struct KeyState {
-	enum Press: Equatable { case action, confirm }
+	enum Press: Equatable { case action, confirm, useTool, switchTool }
 
 	static let dirs: [GCKeyCode: Dir] = [
 		.upArrow: .up, .downArrow: .down, .leftArrow: .left, .rightArrow: .right,
 		.keyW: .up, .keyS: .down, .keyA: .left, .keyD: .right,
 	]
 	static let presses: [GCKeyCode: Press] = [
+		.keyB: .useTool, .keyX: .switchTool,
 		.spacebar: .action, .keyZ: .action, .returnOrEnter: .confirm, .keypadEnter: .confirm,
 	]
 

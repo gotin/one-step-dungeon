@@ -52,6 +52,8 @@ struct WalkRules: Decodable {
 	var swordItem: String = "1"
 	/// 床のルピー → 額面（段10）
 	var rupeeItems: [String: Int] = [:]
+	/// 床の回復薬 → 道具の id（段17）
+	var potionItems: [String: String] = [:]
 	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
 	var shotWalls: [String] = []
 	/// 飛ぶ敵が越えるタイル（段15）＝水・溶岩・空

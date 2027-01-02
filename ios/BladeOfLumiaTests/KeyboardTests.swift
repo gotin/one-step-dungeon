@@ -53,6 +53,9 @@ final class KeyboardTests: XCTestCase {
 			XCTAssertNil(k.change(key, pressed: false))
 		}
 		XCTAssertEqual(k.change(.returnOrEnter, pressed: true), .confirm)
+		XCTAssertEqual(k.change(.keyB, pressed: true), .useTool)
+		XCTAssertEqual(k.change(.keyX, pressed: true), .switchTool)
+		XCTAssertNil(k.change(.keyX, pressed: false))
 		XCTAssertNil(k.change(.keyQ, pressed: true))
 		XCTAssertEqual(k.current, .left)
 	}
