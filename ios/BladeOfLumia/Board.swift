@@ -84,7 +84,7 @@ final class BoardNode: SKNode {
 
 	/// 扉・水門のセル → 開いた絵
 	private var openParts: [String: CellsFile.Part] = [:]
-	/// 門の平色（閉じている間・開いている間）と、開いた水門の枠
+	/// 門と壊せる壁の平色（閉じている間・開いている間）と、開いた水門の枠
 	private var gateBases: [String: (node: SKSpriteNode, closed: SKColor, open: SKColor)] = [:]
 	private var gateFrames: [String: SKSpriteNode] = [:]
 
@@ -162,6 +162,12 @@ final class BoardNode: SKNode {
 			gateFrames[key] = addSprite(p, frames: [0], at: n.position, z: n.zPosition, atlas: atlas)
 		}
 		gateFrames[key]?.isHidden = !open
+	}
+
+	/// 壊れた壁＝絵を消して床の色にする
+	func breakWall(r: Int, c: Int) {
+		removeObj(r: r, c: c)
+		if let b = gateBases["\(r),\(c)"] { b.node.color = b.open }
 	}
 
 	enum StoneMark { case none, onButton, locked }

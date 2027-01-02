@@ -13,12 +13,12 @@ import Foundation
 
 struct ChestsFile: Decodable {
 	enum Kind: String, Decodable {
-		case rupee, heart, heartPiece, armor, shield, boots, tool, other
+		case rupee, heart, heartPiece, armor, shield, boots, tool, bombBag, other
 	}
 	struct Chest: Decodable {
 		let kind: Kind
 		let name: String
-		/// ルピーの額・防具と盾の段階（ほかは 0）
+		/// ルピーの額・防具と盾の段階・道具の数・爆弾袋で増える数（ほかは 0）
 		let value: Int
 		/// 取った物の絵（知らせの頭に出す）
 		let sprite: String
@@ -34,6 +34,8 @@ struct ChestsFile: Decodable {
 	let killAll: [String: [String]]
 	/// スイッチが入ると現れる物のセル → そのスイッチのセル（段21）
 	var switchOn: [String: [String: String]] = [:]
+	/// 壁が壊れると現れる物のセル → その壁のセル（段23）
+	var wallBroken: [String: [String: String]] = [:]
 	/// 全部の床ボタンが入ると現れる物・全部の床ボタンに石が載ると現れる物（勇者が踏んだ分は数えない）のセル（段22）
 	var allSwitchesOn: [String: [String]] = [:]
 	var stonesPlaced: [String: [String]] = [:]
@@ -53,6 +55,11 @@ struct ChestsFile: Decodable {
 	/// 入になっているスイッチを見て、いま新しく現れる物のセル
 	func appearing(in stageId: String, on: Set<String>, appeared: Set<String>) -> [String] {
 		(switchOn[stageId] ?? [:]).filter { on.contains($0.value) && !appeared.contains($0.key) }.keys.sorted()
+	}
+
+	/// 壊れた壁を見て、いま新しく現れる物のセル
+	func appearing(in stageId: String, broken: Set<String>, appeared: Set<String>) -> [String] {
+		(wallBroken[stageId] ?? [:]).filter { broken.contains($0.value) && !appeared.contains($0.key) }.keys.sorted()
 	}
 
 	/// 床ボタンを見て、いま新しく現れる物のセル。pressed＝入のボタン・held＝そのうち石が載っている物

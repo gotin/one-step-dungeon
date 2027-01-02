@@ -55,6 +55,7 @@ final class SaveTests: XCTestCase {
 		let stone = MapFile.Stage(rows: 1, cols: 3, tiles: [[".", "*", "S"]], bgTiles: nil)
 		var w = Walker(stage: stone, rules: rules, row: 0, col: 0)
 		_ = s.stones.push(&w, .right, in: "f/2,0", rules)
+		s.brokenWalls = ["f/0,0": ["0,1"]]
 		return s
 	}
 
@@ -91,6 +92,7 @@ final class SaveTests: XCTestCase {
 		var want = try full()
 		want.switches = SwitchLog()   // 段21 で足した欄
 		want.stones = StoneLog()   // 段22 で足した欄
+		want.brokenWalls = [:]   // 段23 で足した欄
 		XCTAssertEqual(try JSONDecoder().decode(SaveData.self, from: Data(v1.utf8)), want)
 		XCTAssertEqual(try JSONDecoder().decode(SaveData.self, from: Data("{}".utf8)), SaveData())
 	}

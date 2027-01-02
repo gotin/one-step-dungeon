@@ -37,6 +37,8 @@ struct SaveData: Codable, Equatable {
 	var defeats = DefeatLog()
 	var switches = SwitchLog()
 	var stones = StoneLog()
+	/// 爆弾で壊した壁（画面 → セル）
+	var brokenWalls: [String: Set<String>] = [:]
 
 	init() {}
 
@@ -61,6 +63,7 @@ struct SaveData: Codable, Equatable {
 		defeats = try get(.defeats, defeats)
 		switches = try get(.switches, switches)
 		stones = try get(.stones, stones)
+		brokenWalls = try get(.brokenWalls, brokenWalls)
 	}
 
 	/// 位置と体力のほかが同じか（歩くだけ・体力が減っただけでは書かない）
@@ -79,7 +82,7 @@ struct SaveData: Codable, Equatable {
 		   (0...(st.cols - 1) * 2).contains(p.x2), (0...(st.rows - 1) * 2).contains(p.y2) {
 			let id = "\(p.layer)/\(p.stage)"
 			var w = Walker(stage: st, rules: rules, x2: p.x2, y2: p.y2, dir: p.dir)
-			w.cleared = (cutBushes[id] ?? []).union(keys.opened(in: id))
+			w.cleared = (cutBushes[id] ?? []).union(brokenWalls[id] ?? []).union(keys.opened(in: id))
 				.union(switches.openGates(in: id, st, rules.switches, pressed: stones.holding(in: id, st, rules.switches))).union(stones.opened(in: id))
 			w.stones = stones.occupied(in: id)
 			if w.canStand(x2: p.x2, y2: p.y2) { return (p.layer, p.stage, w) }

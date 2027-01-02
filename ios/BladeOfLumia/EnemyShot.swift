@@ -2,7 +2,7 @@
 // Web 版 game/projectile.js の fireEnemyProjectile・projectileTick・checkProjHit のうち、まっすぐ飛ぶ敵の投擲物が通る道を移した：
 //   ・投げた敵の位置から向きへ 0.8 マス先に現れ、1刻みに speed × 0.5 マス進む
 //   ・1刻みの移動は 0.4 マス以下に割って、そのつど 盤の外 → 壁 → 勇者 の順に見る（速くてもすり抜けない）
-//   ・壁 `#` と壊せる壁で消える。木・山・水の上は飛び越える（Web 版と同じ）
+//   ・壁 `#` と壊せる壁で消える（壊れた跡は通る）。木・山・水の上は飛び越える（Web 版と同じ）
 //   ・勇者との縦横のずれがどちらも 0.5 マス未満なら当たって消える（無敵の間でも消える）
 //   ・盾の正面に当たったときは、防いで消える（段16・Chests.swift の HeldGear）
 // まだ移していない物：打ち返す・音・矢と石などほかの投擲物。
@@ -62,7 +62,7 @@ struct EnemyShots {
 			for _ in 0..<subs {
 				s.x += Double(s.dx) * step / Double(subs)
 				s.y += Double(s.dy) * step / Double(subs)
-				if Self.isBlocked(s, stage: hero.stage, walls: walls) {
+				if Self.isBlocked(s, hero: hero, walls: walls) {
 					events.append(.removed(s))
 					return nil
 				}
@@ -79,10 +79,10 @@ struct EnemyShots {
 	}
 
 	/// 盤の外か、止める壁の上か（いるセルの丸めは Web 版 toTileIndex＝floor(v + 0.5)）
-	private static func isBlocked(_ s: EnemyShot, stage: MapFile.Stage, walls: Set<String>) -> Bool {
+	private static func isBlocked(_ s: EnemyShot, hero: Walker, walls: Set<String>) -> Bool {
 		guard s.x >= 0, s.y >= 0 else { return true }
 		let r = Int((s.y + 0.5).rounded(.down)), c = Int((s.x + 0.5).rounded(.down))
-		guard r < stage.rows, c < stage.cols else { return true }
-		return walls.contains(stage.tiles[r][c])
+		guard let tile = hero.stage.tile(r, c) else { return true }
+		return walls.contains(tile) && !hero.cleared.contains("\(r),\(c)")
 	}
 }

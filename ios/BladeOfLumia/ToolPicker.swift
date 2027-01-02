@@ -43,7 +43,8 @@ final class ToolPickerNode: SKNode {
 	let layout: ToolPickerLayout
 	private var frames: [SKShapeNode] = []
 
-	init(_ tools: [ToolRules], selected: Int, atlas: SpriteAtlas, size: CGSize, center: CGPoint) {
+	/// counts＝絵の右上に出す数（1 つだけの薬は出さない）
+	init(_ tools: [ToolRules], counts: [Int?], selected: Int, atlas: SpriteAtlas, size: CGSize, center: CGPoint) {
 		layout = ToolPickerLayout(count: tools.count, center: center)
 		super.init()
 		zPosition = 900
@@ -56,7 +57,7 @@ final class ToolPickerNode: SKNode {
 		box.lineWidth = 2
 		box.zPosition = 1
 		addChild(box)
-		for (tool, r) in zip(tools, layout.slots) {
+		for (i, (tool, r)) in zip(tools, layout.slots).enumerated() {
 			let f = SKShapeNode(rect: r, cornerRadius: 6)
 			f.zPosition = 2
 			addChild(f)
@@ -67,6 +68,7 @@ final class ToolPickerNode: SKNode {
 			icon.zPosition = 3
 			addChild(icon)
 			addText(tool.name, size: 12, color: "#d0e8d0", at: CGPoint(x: r.midX, y: r.minY + 12))
+			if let n = counts[i] { addText("×\(n)", size: 12, color: "#ffffff", at: CGPoint(x: r.maxX - 16, y: r.maxY - 13)) }
 		}
 		addText("道具をタップで持ち替え　外をタップでやめる", size: 12, color: "#8ab08a",
 				at: CGPoint(x: layout.box.midX, y: layout.box.minY + 18))

@@ -4,7 +4,7 @@
 //   ・キャラが重なるセル（x が半端なら左右2列・y が半端なら上下2行）がすべて歩けるなら進める
 //   ・歩けないセル＝FOOT_SOLID_TILES・水（tiles でも bgTiles でも）・始めは閉じている開閉タイル・鍵扉
 //   ・盤の外のセルは「画面の端」＝歩ける（Web 版 isPassable と同じ）。出た後の行き先は StageTravel が決める
-// 状態のうち切った茂み（cleared）は段6、開いた鍵扉は段19、開いた門は段21・押した石は段22で足した。はしご・羽衣は後の段で足す。
+// 状態のうち切った茂み（cleared）は段6、開いた鍵扉は段19、開いた門は段21・押した石は段22・壊れた壁は段23で足した。はしご・羽衣は後の段で足す。
 
 import Foundation
 
@@ -28,6 +28,8 @@ struct MapFile: Decodable {
 		var keepStonesOnExit: Bool? = nil
 		/// 乗ると石が固まるセル（段22-2）
 		var lockStonesAt: [String]? = nil
+		/// 拾った床の爆弾が、画面を出ると戻る部屋（段23）
+		var restockFloorItems: Bool? = nil
 
 		/// 盤の外は nil
 		func tile(_ r: Int, _ c: Int) -> String? {
@@ -40,6 +42,7 @@ struct MapFile: Decodable {
 	}
 	struct FloorItem: Decodable {
 		let swordTier: Int?
+		var count: Int? = nil
 	}
 	struct Layer: Decodable {
 		let stages: [String: Stage]
@@ -69,6 +72,9 @@ struct WalkRules: Decodable {
 	var rupeeItems: [String: Int] = [:]
 	/// 床の回復薬 → 道具の id（段17）
 	var potionItems: [String: String] = [:]
+	/// 床の爆弾・爆弾で壊れる壁（段23）
+	var bombItem: String = "5"
+	var breakable: String = "!"
 	/// 床の地図・コンパス（段18）
 	var mapItem: String = "m"
 	var compassItem: String = "n"
@@ -77,7 +83,7 @@ struct WalkRules: Decodable {
 	/// スイッチ類と門（段21）
 	var switches = SwitchTiles(button: "S", lever: "Y", gate: "T", tide: "=", red: "[", blue: "]", gateRed: "(", gateBlue: ")")
 	/// 押す石（段22）
-	var stones = StoneRules(tile: "*", stops: ["[", "]", "B"], ice: "k", lava: "l", mud: "w", pushMs: 600)
+	var stones = StoneRules(tile: "*", burr: "¤", stops: ["[", "]", "B"], ice: "k", lava: "l", mud: "w", pushMs: 600)
 	/// 飛ぶ物を止めるタイル（段12）。木・山・水は飛び越える
 	var shotWalls: [String] = []
 	/// 飛ぶ敵が越えるタイル（段15）＝水・溶岩・空
@@ -137,7 +143,7 @@ struct Walker {
 	let stage: MapFile.Stage
 	private let blocked: Set<String>
 	private let airOver: Set<String>
-	/// 切った茂み・開いた扉・開いた門・石が沈んだ溶岩のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors・ss.openGates）
+	/// 切った茂み・開いた扉・開いた門・石が沈んだ溶岩・壊れた壁のセル（"行,列"）＝歩ける（Web 版 ss.cutBushes・ss.openedDoors・ss.openGates）
 	var cleared: Set<String> = []
 	/// 動かした石が今いるセル＝歩けない（cleared より強い）
 	var stones: Set<String> = []
@@ -166,11 +172,9 @@ struct Walker {
 	/// 石を見ずに、セル (r, c) の床や物だけで立てるか
 	func groundOpen(_ r: Int, _ c: Int) -> Bool {
 		guard r >= 0, r < stage.rows, c >= 0, c < stage.cols else { return true }
-		if cleared.contains("\(r),\(c)") { return true }
-		let t = stage.tiles[r][c]
-		if blocked.contains(t) { return false }
+		// 下地が水なら、上の物（壁・いがぐり）が無くなっても水＝歩けない
 		if stage.bgTiles?["\(r),\(c)"] == "~" { return false }
-		return true
+		return cleared.contains("\(r),\(c)") || !blocked.contains(stage.tiles[r][c])
 	}
 
 	/// 飛ぶ敵がセル (r, c) に居られるか＝水（下地の水も）・溶岩・空は越える。ほかは歩く物と同じ
