@@ -53,7 +53,7 @@ struct Talk: Decodable {
 }
 
 /// 物語の進み具合
-struct Story {
+struct Story: Codable, Equatable {
 	/// 成り立っている条件のキー（ボスのタイル文字・"item:道具"・"flag:出来事"・"after"・"default"・"queen"）。
 	/// iPhone 版にはまだどれも無い＝空。ボス・道具を移す段で、手に入れたときに足す
 	var keys: Set<String> = []
