@@ -338,3 +338,40 @@ test('⑨ ポーズ画面の地図が Web 版の描き方と同じ', () => {
 	expect(passages.open > 100 && passages.shut > 50, JSON.stringify(passages)).toBe(true);
 	for (const s of ['dmap', 'compass', 'heartQ1', 'heartQ2', 'heartQ3', 'swiftBoots']) expect(out.sprites.sprites[s], s).toBeTruthy();
 });
+
+// ⑩ 状態で絵が変わる物はコマ送りしない（Web 版 game/render-board.js はコマを状態で選ぶ）
+test('⑩ レバー・ボタン・色スイッチ・燭台・ボスの口は始めの状態のコマで止まる', () => {
+	const stillTiles = new Set([TILE.BUTTON, TILE.SWITCH, TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.DOORWAY_BOSS]);
+	// Web 版でコマを送っている絵（これ以外の複数コマの絵が盤面に増えたら、どちらかを決める）
+	const moving = /^(tree|bush|water|frozenWater|frozenSluice|curseMist|mapEnter|doorway|key|princess|npc[A-Za-z]*|heroD)(@.*)?$/;
+	const seen = new Set();
+	let lit = 0;
+	for (const [id, st] of Object.entries(out.cells.stages)) {
+		const [layerKey, stageKey] = id.split('/');
+		const src = out.map.layers[layerKey].stages[stageKey];
+		const litKeys = new Set(src.initLitTorches ?? []);
+		for (let r = 0; r < st.rows; r++) {
+			for (let c = 0; c < st.cols; c++) {
+				const look = out.cells.looks[st.cells[r][c]];
+				if (!look.obj) continue;
+				const tile = src.tiles[r][c];
+				const at = `${id} ${r},${c}`;
+				if (tile === TILE.TORCH) {
+					const want = litKeys.has(`${r},${c}`) ? [1, 2] : [0];
+					if (want.length === 2) lit++;
+					expect(look.objFrames, at).toEqual(want);
+					seen.add(tile);
+				} else if (stillTiles.has(tile)) {
+					expect(look.objFrames, at).toEqual([0]);
+					seen.add(tile);
+				} else {
+					expect(look.objFrames, at).toBeUndefined();
+					if (out.sprites.sprites[look.obj[0]].frames.length > 1) expect(look.obj[0], at).toMatch(moving);
+				}
+			}
+		}
+	}
+	// 調べた物が実際に盤面にあること（0 件で素通りしない）
+	expect([...seen].sort()).toEqual([TILE.TORCH, ...stillTiles].sort());
+	expect(lit).toBeGreaterThan(5);
+});
