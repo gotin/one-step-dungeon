@@ -5,12 +5,14 @@
 //   ・茂みを切ったときは床に落ちず、その場で手に入る
 //   ・ハートは体力 1（ハート半分）・ルピーは 1。画面を移る・やり直すと床の落とし物は消える
 // 確率・寿命は combat.json（書き出し）から読む＝ここに写さない。
-// まだ移していない物：矢と爆弾（弓と爆弾を手に入れる段で足す。Web 版も手に入れるまでは落ちない）・音・セーブ。
+//   ・爆弾は、手に入れた後だけ混ざる。少ないほど出やすく、満タンなら出ない。1つで 3 個（段23）
+// まだ移していない物：矢（弓を手に入れる段で足す。Web 版も手に入れるまでは落ちない）・音。
 
 import Foundation
 
 enum DropKind: String {
 	case heart, rupee
+	case bomb = "bombItem"
 }
 
 struct DropRules: Decodable {
@@ -18,17 +20,32 @@ struct DropRules: Decodable {
 		let heart: Double
 		let rupee: Double
 	}
+	struct Bomb: Decodable {
+		/// 出やすさ：持てる数の半分より少ない・それ以上
+		let few: Double
+		let some: Double
+		let count: Int
+	}
 	let enemyRate: Double
 	let enemyWeights: Pair
 	let bushRates: Pair
 	let lifeMs: Int
 	/// 落ちる場所がふさがっているときにずらす順（[行, 列]）
 	let offsets: [[Int]]
+	let bomb: Bomb
+
+	/// 爆弾の出やすさ。held＝持っている数（手に入れていなければ nil）
+	func bombWeight(held: Int?, limit: Int) -> Double {
+		guard let held, held < limit else { return 0 }
+		return held * 2 < limit ? bomb.few : bomb.some
+	}
 
 	/// 雑魚を倒したとき何が落ちるか（落ちなければ nil）。random＝0 以上 1 未満
-	func fromEnemy(_ random: () -> Double) -> DropKind? {
+	func fromEnemy(bombWeight: Double = 0, _ random: () -> Double) -> DropKind? {
 		guard random() < enemyRate else { return nil }
-		return random() * (enemyWeights.heart + enemyWeights.rupee) < enemyWeights.heart ? .heart : .rupee
+		let v = random() * (bombWeight + enemyWeights.heart + enemyWeights.rupee)
+		if v < bombWeight { return .bomb }
+		return v < bombWeight + enemyWeights.heart ? .heart : .rupee
 	}
 
 	/// 茂みを切ったとき何が出るか（出なければ nil）

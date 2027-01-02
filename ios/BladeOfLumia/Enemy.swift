@@ -92,6 +92,8 @@ struct CombatRules: Decodable {
 	let tools: [String: ToolRules]
 	let respawnMoves: Int
 	let drops: DropRules
+	/// 爆弾（段23）
+	let bomb: BombRules
 	let enemies: [String: Enemy]
 }
 
@@ -377,6 +379,19 @@ struct EnemyField {
 			best = (i, along)
 		}
 		guard let i = best?.i else { return nil }
+		return hit(i, atk: atk, now: now)
+	}
+
+	/// 爆風が届いた敵すべてに当てる（Web 版 explodeAt。1体に1度だけ）
+	mutating func blast(_ cells: Set<String>, atk: Int, now: Int) -> [Strike] {
+		// 倒すと並びが詰まる∴後ろから
+		enemies.indices.reversed().compactMap { i in
+			let p = enemies[i].pos
+			return cells.contains("\(Sword.tileIndex(p.y2)),\(Sword.tileIndex(p.x2))") ? hit(i, atk: atk, now: now) : nil
+		}
+	}
+
+	private mutating func hit(_ i: Int, atk: Int, now: Int) -> Strike {
 		let damage = max(1, atk - enemies[i].meta.def)
 		enemies[i].hp -= damage
 		// 攻撃を受けた敵は気づく

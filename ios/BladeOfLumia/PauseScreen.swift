@@ -148,7 +148,7 @@ final class PauseNode: SKNode {
 			addBox(r, fill: SKColor(white: 1, alpha: on ? 0.16 : 0.05), stroke: on ? .css("#ffd24a") : SKColor(white: 1, alpha: 0.25), width: on ? 3 : 1, z: 2, corner: 6)
 			addIcon(tool.rules.sprite, tool.rules.pal, 56, CGPoint(x: r.midX, y: r.midY + 9))
 			addText(tool.rules.name, 11, "#d0e8d0", CGPoint(x: r.midX, y: r.minY + 11), align: .center)
-			if tool.count > 1 { addText("×\(tool.count)", 11, "#ffffff", CGPoint(x: r.maxX - 5, y: r.maxY - 11), align: .right) }
+			if tool.count > 1 || tool.rules.placed == true { addText("×\(tool.count)", 11, "#ffffff", CGPoint(x: r.maxX - 5, y: r.maxY - 11), align: .right) }
 		}
 
 		let g = layout.gear

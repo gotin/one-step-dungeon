@@ -18,6 +18,7 @@
 //   ⑧: 宝箱（chests.json）が盤面の宝箱すべてにあり、額・段階・開くかどうか・全滅で現れる物が元のデータと同じ（段16）
 //   ⑨: ポーズ画面の地図（maps.json）の色・通路の口・入口・ボスが Web 版の描き方と同じ（段18）
 //   ⑫: スイッチと門のタイル・つながり・スイッチで現れる物・開いた門の床の色と水門の枠が Web 版と同じ（段21）
+//   ⑭: 爆弾・壊せる壁・いがぐりの数値とタイル・壁が壊れると現れる物が Web 版と同じ（段23）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -166,7 +167,7 @@ test('⑤ 戦いの数値が Web 版と同じ', () => {
 	// 落とし物（段10）：数値は constants.js と同じ。combat.js / game.js がその定数を使っていることも見る（直に数を書くと食い違う）
 	expect(c.drops).toEqual({
 		enemyRate: C.ENEMY_DROP_RATE, enemyWeights: C.ENEMY_DROP_WEIGHTS, bushRates: C.BUSH_DROP_RATES,
-		lifeMs: C.FLOOR_DROP_LIFE_MS, offsets: C.DROP_OFFSETS,
+		lifeMs: C.FLOOR_DROP_LIFE_MS, offsets: C.DROP_OFFSETS, bomb: { few: 4, some: 2, count: 3 },
 	});
 	const combatSrc = readFileSync(join(GAME_DIR, 'game/combat.js'), 'utf8');
 	for (const use of ['Math.random() < ENEMY_DROP_RATE', 'ENEMY_DROP_WEIGHTS.heart', 'ENEMY_DROP_WEIGHTS.rupee', 'rand < BUSH_DROP_RATES.heart)', 'rand < BUSH_DROP_RATES.heart + BUSH_DROP_RATES.rupee)']) {
@@ -289,7 +290,7 @@ test('⑧ 宝箱の中身と全滅で現れる物が元のデータと同じ', (
 			if (all && byKill.length) rooms++;
 		}
 	}
-	expect([count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.boots, count.tool > 40, count.other > 20, rooms > 40]).toEqual([true, true, 8, true, 1, 1, true, true, true]);
+	expect([count.bombBag, count.rupee > 150, count.heart > 15, count.heartPiece, count.armor > 2, count.shield, count.boots, count.tool > 40, count.other > 20, rooms > 40]).toEqual([3, true, true, 8, true, 1, 1, true, true, true]);
 	expect(out.combat.armors).toMatchObject(ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def, pal: t.pal })));
 	for (const a of out.combat.armors) expect(out.sprites.sprites[a.sprite] && out.sprites.palettes[a.pal], a.name).toBeTruthy();
 	expect(out.combat.shields).toEqual(SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })));
@@ -430,7 +431,7 @@ test('⑫ 門の開いた姿とスイッチのつながり・スイッチで現�
 		for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
 			const look = out.cells.looks[st.cells[r][c]], tile = src.tiles[r][c], at = `${id} ${r},${c}`;
 			const floor = cellBaseColor(TILE.FLOOR, src.bgTiles?.[`${r},${c}`]);
-			expect(look.openBase, at).toBe(gates.includes(tile) && look.base !== floor ? floor : undefined);
+			expect(look.openBase, at).toBe([...gates, TILE.BREAKABLE_WALL].includes(tile) && look.base !== floor ? floor : undefined);
 			if (look.openBase) count.openBase++;
 			if (tile !== TILE.TIDE_GATE) continue;
 			const frozen = look.obj[1] === 'frozenTide';
@@ -444,7 +445,7 @@ test('⑫ 門の開いた姿とスイッチのつながり・スイッチで現�
 
 // ⑬ 押す石（段22）
 test('⑬ 石の決まりと、床ボタン・石で現れる物が元のデータと同じ', () => {
-	expect(out.rules.stones).toEqual({ tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: C.STONE_PUSH_COOLDOWN_MS });
+	expect(out.rules.stones).toEqual({ tile: TILE.STONE, burr: TILE.BURR, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: C.STONE_PUSH_COOLDOWN_MS });
 	const count = { allSwitchesOn: 0, stonesPlaced: 0, stones: 0 };
 	for (const [id, st] of Object.entries(out.cells.stages)) {
 		const [layerKey, stageKey] = id.split('/');
@@ -470,4 +471,56 @@ test('⑬ 石の決まりと、床ボタン・石で現れる物が元のデー�
 	expect(out.sprites.sprites.cooledCrust).toBeTruthy();
 	for (const pal of ['cooledCrust', 'mireCrust']) expect(out.sprites.palettes[pal], pal).toEqual(PAL[pal]);
 	expect(out.map.layers.dungeon_8.stages['2,4'].lockStonesAt).toEqual(['7,6', '8,6']);
+});
+
+// ⑭ 爆弾と壊せる壁・いがぐり（段23）
+test('⑭ 爆弾の数値・壁が壊れると現れる物・いがぐりが Web 版と同じ', () => {
+	const src = (f) => readFileSync(join(GAME_DIR, f), 'utf8');
+	const bomb = ITEM_META.bomb;
+	expect(out.combat.bomb).toEqual({ fuseMs: 2000, radius: bomb.aoeRadius, damage: bomb.damage });
+	expect(src('game/projectile.js')).toContain(`fuseEnd: gameNow() + ${out.combat.bomb.fuseMs}`);
+	expect(out.combat.tools.bomb).toEqual({ name: bomb.name, heal: 0, max: 8, first: bomb.defaultStack, placed: true, sprite: bomb.sprite, pal: bomb.pal });
+	expect(out.combat.tools.healPotion).toMatchObject({ first: 1, placed: false });
+	expect(src('game/game.js')).toContain(`maxBombs: ${out.combat.tools.bomb.max}`);
+	expect(src('game/combat.js')).toContain(': bombCount  >= maxB ? 0 : bombCount  < maxB / 2 ? 4 : 2;');
+	expect(src('game/game.js')).toContain('player.subItems.bomb.count = addStack(prev, 3, maxB);');
+	expect([out.rules.bombItem, out.rules.breakable]).toEqual([TILE.ITEM_BOMB, TILE.BREAKABLE_WALL]);
+	for (const s of ['bombItem', 'bombBag', 'burr']) expect(out.sprites.sprites[s] && out.sprites.palettes[s], s).toBeTruthy();
+
+	const count = { walls: 0, burrs: 0, appear: 0, chests: 0, bags: 0, floor: 0 };
+	for (const [id, st] of Object.entries(out.cells.stages)) {
+		const [layerKey, stageKey] = id.split('/');
+		const stage = out.map.layers[layerKey].stages[stageKey];
+		// iPhone 版は壁の硬さを読まない＝爆弾で壊れない壁ができたら、ここで気づく
+		for (const w of Object.values(stage.breakableWalls ?? {})) expect(w.breakDef ?? 1, id).toBeLessThanOrEqual(bomb.breakPower);
+		const want = {};
+		for (const [key, cond] of Object.entries(stage.showConditions ?? {})) {
+			if (cond.trigger !== 'wallBroken') continue;
+			const [r, c] = cond.wallId.split(',');
+			expect(stage.tiles[r][c], id).toBe(TILE.BREAKABLE_WALL);
+			expect(out.enters.hidden[id], id).toContain(key);
+			want[key] = cond.wallId;
+			count.appear++;
+		}
+		expect(out.chests.wallBroken[id] ?? {}, id).toEqual(want);
+		for (const [key, c] of Object.entries(out.chests.stages[id] ?? {})) {
+			const { item, count: n } = stage.chestContents[key];
+			if (item === 'bomb') { expect([c.kind, c.item, c.value], id).toEqual(['tool', 'bomb', n ?? 1]); count.chests++; }
+			if (item === 'bombBag') {
+				expect([c.kind, c.value], id).toEqual(['bombBag', 8]);
+				expect(src('game/player.js')).toContain(`player.maxBombs   = (player.maxBombs   ?? 8) + ${c.value}`);
+				count.bags++;
+			}
+		}
+		for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
+			const look = out.cells.looks[st.cells[r][c]], tile = stage.tiles[r][c], at = `${id} ${r},${c}`;
+			if (tile === TILE.ITEM_BOMB) count.floor++;
+			if (tile === TILE.BREAKABLE_WALL) { expect(look.obj, at).toEqual(['breakableWall', 'breakableWall']); count.walls++; }
+			if (tile !== TILE.BURR) continue;
+			expect(look.obj, at).toEqual(['burr', 'burr']);
+			expect(look.base, at).toBe(cellBaseColor(TILE.FLOOR, stage.bgTiles?.[`${r},${c}`]));
+			count.burrs++;
+		}
+	}
+	expect(count).toEqual({ walls: 49, burrs: 8, appear: 2, chests: 4, bags: 3, floor: 7 });
 });

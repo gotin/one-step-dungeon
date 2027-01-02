@@ -109,7 +109,8 @@ function openObjOf(d, tile) {
 }
 
 // 開いた門の平色＝床（同 setCellClass：閉じている間だけ門・水の色が付く）。同じ色なら渡さない
-const GATE_TILES = new Set([TILE.GATE, TILE.TIDE_GATE, TILE.GATE_RED, TILE.GATE_BLUE]);
+// 壊れた壁の跡も床（段23）
+const GATE_TILES = new Set([TILE.GATE, TILE.TIDE_GATE, TILE.GATE_RED, TILE.GATE_BLUE, TILE.BREAKABLE_WALL]);
 function openBaseOf(d, tile) {
 	const open = cellBaseColor(TILE.FLOOR, d.bgTile);
 	return GATE_TILES.has(tile) && open !== d.baseColor ? open : undefined;
@@ -179,6 +180,9 @@ part('key', 'key');
 part('cooledCrust', 'cooledCrust');
 part('cooledCrust', 'mireCrust');
 
+// いがぐりを押そうとしたときの知らせの絵（段23）
+part('burr', 'burr');
+
 // 未読の目的地の吹き出し（段13）
 part('markBubble', 'markBubble');
 
@@ -196,14 +200,18 @@ const armorTiers = ARMOR_TIERS.map((t, i) => ({ name: t.name, def: BASE_DEF + t.
 for (const s of ['shield', 'shieldSide', 'shieldBack']) for (const t of SHIELD_TIERS) part(s, t.pal);
 part('chest', 'chest');
 // 中身 → iPhone 版の種類と値。null＝iPhone 版にまだ無い物
-// iPhone 版で使える道具（段17＝回復薬だけ）。ほかの道具は、使い方を移した段でここに足す
-const IOS_TOOLS = ['healPotion', 'bigHealPotion'];
+// iPhone 版で使える道具（段17＝回復薬・段23＝爆弾）。ほかの道具は、使い方を移した段でここに足す
+const IOS_TOOLS = ['healPotion', 'bigHealPotion', 'bomb'];
+// 爆弾を持てる数の始めと、爆弾袋1つで増える数（game/game.js の maxBombs・game/player.js giveSubItem の bombBag。
+// export されていない∴ spec で突き合わせる）
+const BOMB_MAX = 8, BOMB_BAG_ADDS = 8;
 function chestReward(content) {
 	const { type } = content, item = type === 'item' ? content.item : null;
 	if (type === 'rupee') return ['rupee', content.value];
 	if (type === 'heartContainer' || item === 'heartContainer') return ['heart', 0];
 	if (item === 'heartPiece') return ['heartPiece', 0];
-	if (IOS_TOOLS.includes(item)) return ['tool', 0];
+	if (IOS_TOOLS.includes(item)) return ['tool', content.count ?? 1];
+	if (item === 'bombBag') return ['bombBag', BOMB_BAG_ADDS];
 	if (item === 'swiftBoots') return ['boots', 0];
 	if (type === 'armor') return ['armor', content.armorTier ?? 0];
 	// 打ち返す盾（鉄・ミラー）は、打ち返しを移すまで渡さない
@@ -339,6 +347,9 @@ const rules = {
 	rupeeItems: { [TILE.ITEM_RUPEE]: RUPEE_VALUE.rupee, [TILE.ITEM_RUPEE_LARGE]: RUPEE_VALUE.rupeeBlue },
 	// 床の回復薬 → 道具の id（同 ITEM_HEAL_POTION / ITEM_BIG_HEAL_POTION・段17）
 	potionItems: { [TILE.ITEM_HEAL_POTION]: 'healPotion', [TILE.ITEM_BIG_HEAL_POTION]: 'bigHealPotion' },
+	// 床の爆弾（同 FLOOR_STACK_TILES）と、爆弾で壊れる壁（段23）
+	bombItem: TILE.ITEM_BOMB,
+	breakable: TILE.BREAKABLE_WALL,
 	// 床の地図・コンパス（game/player.js pickDungeonItem・段18）
 	mapItem: TILE.ITEM_DUNGEON_MAP,
 	compassItem: TILE.ITEM_COMPASS,
@@ -350,15 +361,16 @@ const rules = {
 		red: TILE.SWITCH_RED, blue: TILE.SWITCH_BLUE, gateRed: TILE.GATE_RED, gateBlue: TILE.GATE_BLUE,
 	},
 	// 押す石（段22・決まりは iPhone 版の Stones.swift）。stops＝歩けるけれど石は入れない（game/player.js stoneCanEnter）
-	stones: { tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: STONE_PUSH_COOLDOWN_MS },
-	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
+	// burr＝いがぐり（手では押せず、爆風で転がる・段23）
+	stones: { tile: TILE.STONE, burr: TILE.BURR, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: STONE_PUSH_COOLDOWN_MS },
+	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊れた壁の跡は通す）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない
 	airOver: [TILE.WATER, TILE.LAVA, TILE.SKY],
 };
 console.log(write('rules.json', rules));
 // ── ⑦ 入口 ────────────────────────────────────────────────────
-// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅（段16・下の killAll）・スイッチ（段21・switchOn）・床ボタンと石（段22・allSwitchesOn と stonesPlaced）＝ほかはずっと隠れる。
+// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅（段16・下の killAll）・スイッチ（段21・switchOn）・床ボタンと石（段22・allSwitchesOn と stonesPlaced）・壊れた壁（段23・wallBroken）＝ほかはずっと隠れる。
 // 穴・床に付いた条件は「橋が架かる」などで、始めの見た目は変わらない＝ここに入れない
 const APPEARING_TILES = new Set([TILE.MAP_ENTER, TILE.CHEST, TILE.KEY]);
 const registry = buildExitRegistry(map);
@@ -368,6 +380,8 @@ const hidden = {};
 const killAll = {};
 // スイッチが入ると現れる物 → そのスイッチ（段21）
 const switchOn = {};
+// 壁が壊れると現れる物 → その壁（段23）
+const wallBroken = {};
 // 全部の床ボタンが入る・全部の床ボタンに石が載ると現れる物（段22）
 const byButtons = { allSwitchesOn: {}, stonesPlaced: {} };
 for (const [layerKey, layer] of Object.entries(map.layers)) {
@@ -387,13 +401,14 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 		for (const key of cells) {
 			const c = st.showConditions[key];
 			if (c.trigger === 'switchOn') (switchOn[id] ??= {})[key] = c.switchId;
+			if (c.trigger === 'wallBroken') (wallBroken[id] ??= {})[key] = c.wallId;
 			if (byButtons[c.trigger]) (byButtons[c.trigger][id] ??= []).push(key);
 		}
 	}
 }
 // cooldownMs＝着いた直後に入り直さない時間（game/game.js mapEnterCooldownUntil の 1500。export されていない∴ spec で突き合わせる）
 console.log(write('enters.json', { version: 1, cooldownMs: 1500, stages: enterStages, hidden }));
-console.log(write('chests.json', { version: 1, stages: chestStages, killAll, switchOn, ...byButtons }));
+console.log(write('chests.json', { version: 1, stages: chestStages, killAll, switchOn, wallBroken, ...byButtons }));
 // ── ⑨ ポーズ画面の地図 ────────────────────────────────────────
 // 地図が床に落ちている層だけ＝ほかの層では地図が手に入らない。
 const glanceColors = [];
@@ -470,17 +485,20 @@ console.log(write('combat.json', {
 	armors: armorTiers,
 	shields: SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })),
 	heartPiecesPerHeart: HEART_PIECES_PER_HEART,
-	// 道具（段17）：名前・回復の量・持てる数・絵
+	// 道具（段17）：名前・回復の量・持てる数・始めて手に入れたときの数・床に置く道具か（使い切っても持ったまま）・絵
 	tools: Object.fromEntries(IOS_TOOLS.map((id) => {
-		const { name, healAmount, sprite, pal } = ITEM_META[id];
+		const { name, type, healAmount, defaultStack, sprite, pal } = ITEM_META[id];
 		const [s, p] = part(sprite, pal);
-		return [id, { name, heal: healAmount, max: ITEM_STACK_MAX[id], sprite: s, pal: p }];
+		return [id, { name, heal: healAmount ?? 0, max: id === 'bomb' ? BOMB_MAX : ITEM_STACK_MAX[id], first: defaultStack ?? 1, placed: type === 'placeable', sprite: s, pal: p }];
 	})),
+	// 爆弾（段23）。fuseMs＝置いてから爆発するまで（game/projectile.js placeBomb。export されていない∴ spec で突き合わせる）
+	bomb: { fuseMs: 2000, radius: ITEM_META.bomb.aoeRadius, damage: ITEM_META.bomb.damage },
 	respawnMoves: RESPAWN_MOVES,
-	// 落とし物（段10）。矢と爆弾は、弓と爆弾を手に入れるまで Web 版でも出ない＝まだ書き出さない
+	// 落とし物（段10）。矢は、弓を手に入れるまで Web 版でも出ない＝まだ書き出さない
+	// bomb＝爆弾を持っているときだけ混ざる重み（持てる数の半分より少ない・それ以上）と、1つで増える数（段23・game/combat.js と game/game.js）
 	drops: {
 		enemyRate: ENEMY_DROP_RATE, enemyWeights: ENEMY_DROP_WEIGHTS, bushRates: BUSH_DROP_RATES,
-		lifeMs: FLOOR_DROP_LIFE_MS, offsets: DROP_OFFSETS,
+		lifeMs: FLOOR_DROP_LIFE_MS, offsets: DROP_OFFSETS, bomb: { few: 4, some: 2, count: 3 },
 	},
 	enemies,
 }));

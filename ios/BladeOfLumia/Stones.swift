@@ -9,13 +9,17 @@
 //   ・勇者が溶岩へ押した石は沈み、そのセルは床になる（段22-2）。沈んだ石は盤の上に居ない＝押せず、ボタンにも載らない。
 //     石が戻れば溶岩も戻る。氷を滑ってきた石は溶岩の手前で止まり、敵は溶岩へ押さない
 //   ・lockStonesAt のセル（沈めた石を渡らないと着けない所）に乗っても固まる
+//   ・いがぐりは手でも敵でも押せない。爆風で、爆心から遠ざかる向きへ止まるまで転がる（段23・下の roll）。
+//     ほかは石と同じ＝ボタンを押す・全部のボタンに載ると固まる・固まっていなければ画面を出ると戻る
 // 石の位置は途中でも記録に残す（Web 版は読み込みで戻す）＝勇者が石の元のセルに立ったまま記録されても、石に埋まらない。
-// まだ移していない物：いがぐり（段23）・笛で戻す（段27）・音（段40）。
+// まだ移していない物：火で爆ぜるいがぐり（段26）・笛で戻す（段27）・音（段40）。
 
 import Foundation
 
 struct StoneRules: Decodable {
 	let tile: String
+	/// いがぐり
+	let burr: String
 	/// 歩けるけれど石は入れないタイル（色スイッチ・宝箱）
 	let stops: [String]
 	let ice: String
@@ -39,6 +43,8 @@ struct StoneLog: Codable, Equatable {
 	enum Outcome: Equatable {
 		case noStone
 		case stuck
+		/// いがぐり＝とげで押せない
+		case prickly
 		case pushed(Push)
 	}
 
@@ -84,6 +90,7 @@ struct StoneLog: Codable, Equatable {
 			let at = (r: r + d.delta.dy, c: c + d.delta.dx)
 			guard let stone = stone(at: at, in: id, w.stage, rules) else { continue }
 			w.dir = d
+			if isBurr(stone, w.stage, rules) { return .prickly }
 			guard ready, let p = slide(stone, from: at, d, &w, in: id, rules, byHero: true) else { return .stuck }
 			w.x2 = at.c * 2
 			w.y2 = at.r * 2
@@ -96,7 +103,7 @@ struct StoneLog: Codable, Equatable {
 	mutating func enemyPush(from pos: HalfPos, _ d: Dir, others: [HalfPos], hero: inout Walker, in id: String, _ rules: WalkRules) -> Push? {
 		guard !isLocked(id), pos.x2 % 2 == 0, pos.y2 % 2 == 0 else { return nil }
 		let at = (r: pos.y2 / 2 + d.delta.dy, c: pos.x2 / 2 + d.delta.dx)
-		guard let stone = stone(at: at, in: id, hero.stage, rules) else { return nil }
+		guard let stone = stone(at: at, in: id, hero.stage, rules), !isBurr(stone, hero.stage, rules) else { return nil }
 		let to = (r: at.r + d.delta.dy, c: at.c + d.delta.dx)
 		for o in others + [hero.pos] where Sword.tileIndex(o.y2) == to.r && Sword.tileIndex(o.x2) == to.c { return nil }
 		return slide(stone, from: at, d, &hero, in: id, rules, byHero: false)
@@ -104,8 +111,49 @@ struct StoneLog: Codable, Equatable {
 
 	private func stone(at p: (r: Int, c: Int), in id: String, _ stage: MapFile.Stage, _ rules: WalkRules) -> String? {
 		let key = "\(p.r),\(p.c)", here = positions(in: id)
-		if here[key] == nil, sunk(in: id)[key] == nil, stage.tile(p.r, p.c) == rules.stones.tile { return key }
+		if here[key] == nil, sunk(in: id)[key] == nil, let t = stage.tile(p.r, p.c), t == rules.stones.tile || t == rules.stones.burr { return key }
 		return here.first { $0.value == key }?.key
+	}
+
+	private func isBurr(_ stone: String, _ stage: MapFile.Stage, _ rules: WalkRules) -> Bool {
+		SwitchLog.cells(of: rules.stones.burr, in: stage).contains(stone)
+	}
+
+	/// 爆風でいがぐりを転がす（Web 版 rollBurrsFromBlast）。爆心と同じ行か列にあり、radius マス以内の物だけが、
+	/// 次のセルへ入れなくなるまで転がる。画面の外周・宝箱・色スイッチ・溶岩・石・勇者・敵の手前で止まる
+	mutating func roll(r: Int, c: Int, radius: Int, enemies: [HalfPos], hero w: inout Walker, in id: String, _ rules: WalkRules) -> [Push] {
+		guard !isLocked(id) else { return [] }
+		let stage = w.stage, burrs = SwitchLog.cells(of: rules.stones.burr, in: stage)
+		let bodies = Set((enemies + [w.pos]).map { "\(Sword.tileIndex($0.y2)),\(Sword.tileIndex($0.x2))" })
+		var out: [Push] = []
+		for d in Dir.allCases {
+			// 遠い方から＝近い方は、先に転がった物に当たって止まる
+			for far in stride(from: radius, through: 1, by: -1) {
+				var at = (r: r + d.delta.dy * far, c: c + d.delta.dx * far), n = 0
+				guard let burr = stone(at: at, in: id, stage, rules), burrs.contains(burr) else { continue }
+				while true {
+					let to = (r: at.r + d.delta.dy, c: at.c + d.delta.dx)
+					guard to.r > 0, to.c > 0, to.r < stage.rows - 1, to.c < stage.cols - 1, let t = stage.tile(to.r, to.c),
+						  t != rules.stones.lava, !rules.stones.stops.contains(t),
+						  w.cellWalkable(to.r, to.c), !bodies.contains("\(to.r),\(to.c)") else { break }
+					at = to
+					n += 1
+				}
+				guard n > 0 else { continue }
+				put(burr, at: "\(at.r),\(at.c)", &w, in: id, rules)
+				out.append(Push(stone: burr, to: "\(at.r),\(at.c)", cells: n))
+			}
+		}
+		return out
+	}
+
+	/// 石を置く。全部のボタンに載ったら固まる
+	private mutating func put(_ stone: String, at key: String, _ w: inout Walker, in id: String, _ rules: WalkRules) {
+		moved[id, default: [:]][stone] = key
+		w.cleared.insert(stone)
+		w.stones = occupied(in: id)
+		let buttons = SwitchLog.cells(of: rules.switches.button, in: w.stage)
+		if !buttons.isEmpty, w.stones.isSuperset(of: buttons) { locked.insert(id) }
 	}
 
 	private mutating func slide(_ stone: String, from: (r: Int, c: Int), _ d: Dir, _ w: inout Walker, in id: String, _ rules: WalkRules, byHero: Bool) -> Push? {
@@ -130,11 +178,7 @@ struct StoneLog: Codable, Equatable {
 			c += d.delta.dx
 			n += 1
 		}
-		moved[id, default: [:]][stone] = "\(r),\(c)"
-		w.cleared.insert(stone)
-		w.stones = occupied(in: id)
-		let buttons = SwitchLog.cells(of: rules.switches.button, in: stage)
-		if !buttons.isEmpty, w.stones.isSuperset(of: buttons) { locked.insert(id) }
+		put(stone, at: "\(r),\(c)", &w, in: id, rules)
 		return Push(stone: stone, to: "\(r),\(c)", cells: n)
 	}
 

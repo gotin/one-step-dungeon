@@ -9,6 +9,7 @@
 // レバーと色スイッチは剣で叩き、床ボタンは踏む。つながった門が開く（段21・Switches.swift）。
 // 石へ向かって歩くと押せる。床ボタンは石でも押される（段22・Stones.swift）。
 // 進み具合は端末の中へ自動で書く。記録があれば「続きから／はじめから」を出す（段20・SaveData.swift）。
+// 爆弾を置くと、2秒で壊せる壁といがぐりを吹き飛ばす（段23・Bombs.swift）。
 // 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
 import SpriteKit
@@ -123,6 +124,13 @@ final class GameScene: SKScene {
 	private var pushWalkUntil: TimeInterval = -.infinity
 	/// 石が沈むのを見せ終わる時刻（それまで歩かない・向きも変えない）
 	private var sinkShownUntil: TimeInterval = -.infinity
+
+	// MARK: 段23 爆弾と壊せる壁
+	private var bombs = Bombs()
+	private var bombNodes: [Int: SKNode] = [:]
+	/// 壊した壁（画面 "層/列,行" → セル "行,列" の集合）
+	private var brokenWalls: [String: Set<String>] = [:]
+	private var lastPrickAt: TimeInterval = -.infinity
 
 	// MARK: 段17 道具
 	private var tools = HeldTools()
@@ -253,6 +261,7 @@ final class GameScene: SKScene {
 		s.defeats = defeats
 		s.switches = switches
 		s.stones = stones
+		s.brokenWalls = brokenWalls
 		return s
 	}
 
@@ -279,6 +288,7 @@ final class GameScene: SKScene {
 		defeats = s.defeats
 		switches = s.switches
 		stones = s.stones
+		brokenWalls = s.brokenWalls
 		// 入口の上で書いた記録から始めて、最初の1歩で入り直さない
 		entersClosedUntil = gameMs + (enters?.cooldownMs ?? 0)
 	}
@@ -381,7 +391,7 @@ final class GameScene: SKScene {
 	///   -boots YES              … 疾風の靴を持って始める（走るボタンが出る）
 	///   -autoDash YES           … 走るボタンを押し続ける（靴が無くても走る）
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
-	///   -tools id,id            … その道具を持って始める（例 healPotion,bigHealPotion）
+	///   -tools id,id            … その道具を持って始める（例 healPotion,bigHealPotion,bomb。爆弾は持てる数いっぱい）
 	///   -openTools YES          … 道具の一覧を開いて始める
 	///   -openPause items/map    … ポーズ画面を開いて始める（遊び始めの話は出ない）
 	///   -charts YES             … 全部の層の地図とコンパスを持って始める
@@ -428,7 +438,7 @@ final class GameScene: SKScene {
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
 		gear.hasBoots = d.bool(forKey: "boots")
 		keyRing.add(d.integer(forKey: "keys"))
-		if let combat { for id in d.string(forKey: "tools")?.split(separator: ",") ?? [] { _ = tools.add(String(id), combat.tools) } }
+		if let combat { for id in d.string(forKey: "tools")?.split(separator: ",") ?? [] { _ = tools.add(String(id), combat.tools, count: 99) } }
 		if d.bool(forKey: "charts") { for id in chartsFile?.layers.keys.map({ $0 }) ?? [] { charts.add(.map, layer: id); charts.add(.compass, layer: id) } }
 		let seen = map?.layers[layerName]?.stages.keys.sorted { $0.split(separator: ",").reversed().compactMap { Int($0) }.lexicographicallyPrecedes($1.split(separator: ",").reversed().compactMap { Int($0) }) } ?? []
 		visited.formUnion(seen.prefix(d.integer(forKey: "visited")).map { "\(layerName)/\($0)" })
@@ -602,8 +612,14 @@ final class GameScene: SKScene {
 			let p = at.split(separator: ",").compactMap { Int($0) }
 			b.sinkStone(origin, r: p[0], c: p[1], mire: isMire(at))
 		}
+		for key in brokenWalls[stageId] ?? [] {
+			let p = key.split(separator: ",").compactMap { Int($0) }
+			b.breakWall(r: p[0], c: p[1])
+		}
 		showSwitches()
 		placeHero(animated: false)
+		bombNodes = [:]
+		for bomb in bombs.items { showBomb(bomb, on: b, atlas: atlas) }
 		enemyNodes = [:]
 		for e in field?.enemies ?? [] {
 			let n = EnemyNode(meta: e.meta, atlas: atlas, cell: cell)
@@ -709,6 +725,14 @@ final class GameScene: SKScene {
 			return afterStep()
 		case .stuck:
 			walker = w
+			return updateHeroTexture()
+		case .prickly:
+			walker = w
+			// 押し続けても、知らせは消えるころに1度だけ
+			if currentTime - lastPrickAt > 1.6 {
+				lastPrickAt = currentTime
+				messageBar?.show("とげが 痛くて 押せない…（爆風なら 転がりそうだ）", icons: [("burr", "burr")], seconds: 1.6)
+			}
 			return updateHeroTexture()
 		case .noStone:
 			break
@@ -894,6 +918,18 @@ final class GameScene: SKScene {
 			updateToolButtons()
 			return true
 		}
+		if let item = FloorItems.bomb(under: walker, rules: rules, picked: picked), let tool = combat.tools["bomb"] {
+			let n = item.count ?? tool.first ?? 1
+			guard gainBombs(n) else {
+				messageBar?.show("もう持てない！", icons: [(tool.sprite, tool.pal)])
+				return true
+			}
+			pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
+			board?.removeObj(r: item.r, c: item.c)
+			pickHaptic.notificationOccurred(.success)
+			messageBar?.show("\(tool.name) ×\(n) を手に入れた！", icons: [(tool.sprite, tool.pal)])
+			return true
+		}
 		if let item = FloorItems.chart(under: walker, rules: rules, picked: picked) {
 			pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
 			board?.removeObj(r: item.r, c: item.c)
@@ -977,9 +1013,12 @@ final class GameScene: SKScene {
 			updateUnreadMarks()
 			updateHeroTexture()
 		case .tool:
-			guard let id = chest.item, tools.add(id, combat.tools) else { return }
-			updateToolButtons()
+			guard let id = chest.item, tools.addFromChest(id, combat.tools, count: chest.value) else { return }
+			noteTool(id)
 			text = "\(chest.name)を手に入れた！"
+		case .bombBag:
+			tools.widen("bomb", by: chest.value)
+			text = "\(chest.name)を手に入れた！（爆弾を \(tools.limit("bomb", combat.tools)) 個まで 持てる）"
 		case .boots:
 			gear.hasBoots = true
 			showDashButton()
@@ -1020,9 +1059,34 @@ final class GameScene: SKScene {
 			// 絵は 32 ドットの箱の中で半分ほどの大きさ
 			let side = place.buttons[.useTool]!.radius * 2
 			b.node.addChild(SKSpriteNode(texture: atlas.texture(tool.sprite, palette: tool.pal), size: CGSize(width: side, height: side)))
+			if let n = shownCount(tools.active) {
+				b.label.text = "×\(n)"
+				b.label.fontSize = side * 0.2
+				b.label.position = CGPoint(x: side * 0.24, y: -side * 0.26)
+				b.label.zPosition = 1
+				b.node.alpha = n == 0 ? 0.5 : 1
+			}
 			toolNodes[.useTool] = b.node
 		}
 		if shownButtons.contains(.switchTool) { toolNodes[.switchTool] = addButton(.switchTool, "替える", place).node }
+	}
+
+	/// 画面に出す数＝数で持つ道具（爆弾）だけ。薬は1本まで∴出さない
+	private func shownCount(_ id: String?) -> Int? {
+		guard let id, combat?.tools[id]?.placed == true else { return nil }
+		return tools.counts[id]
+	}
+
+	/// 道具が増えた＝ボタンを出し直し、その道具の話をする人の台詞と印を替える
+	private func noteTool(_ id: String) {
+		updateToolButtons()
+		if story.keys.insert("item:\(id)").inserted { updateUnreadMarks() }
+	}
+
+	private func gainBombs(_ n: Int) -> Bool {
+		guard let combat, tools.add("bomb", combat.tools, count: n) else { return false }
+		noteTool("bomb")
+		return true
 	}
 
 	private var canUseTools: Bool { !isTransitioning && gameOverNode == nil && conversation == nil && picker == nil && pauseNode == nil }
@@ -1033,6 +1097,11 @@ final class GameScene: SKScene {
 		switch tools.use(combat.tools, on: &h) {
 		case .none:
 			messageBar?.show("道具がない！")
+		case .empty:
+			messageBar?.show("\(tool?.name ?? "道具")がない！", icons: tool.map { [($0.sprite, $0.pal)] } ?? [])
+		case .placed:
+			placeBomb(combat.bomb)
+			updateToolButtons()
 		case .full:
 			messageBar?.show("HP は満タン！")
 		case .healed:
@@ -1042,6 +1111,53 @@ final class GameScene: SKScene {
 			dropHaptic.impactOccurred()
 			messageBar?.show("HP を回復した！（\(h.hp)/\(h.maxHp)）", icons: tool.map { [($0.sprite, $0.pal)] } ?? [])
 		}
+	}
+
+	// MARK: - 爆弾
+
+	private func placeBomb(_ rules: BombRules) {
+		guard let walker, let board, let atlas else { return }
+		showBomb(bombs.place(under: walker, now: gameMs, rules: rules), on: board, atlas: atlas)
+		dropHaptic.impactOccurred()
+	}
+
+	private func showBomb(_ b: Bombs.Bomb, on board: BoardNode, atlas: SpriteAtlas) {
+		guard let stage = walker?.stage, let radius = combat?.bomb.radius else { return }
+		let n = BombNode(b, range: Blast.cells(r: b.r, c: b.c, radius: radius, in: stage), atlas: atlas, board: board)
+		board.addChild(n)
+		bombNodes[b.id] = n
+	}
+
+	/// 爆発＝壁を壊す → 敵に当てる → いがぐりを転がす（Web 版 explodeAt の順）
+	private func explode(_ b: Bombs.Bomb) {
+		bombNodes.removeValue(forKey: b.id)?.removeFromParent()
+		guard let stage = walker?.stage, let rules, let combat, let board else { return }
+		let cells = Blast.cells(r: b.r, c: b.c, radius: combat.bomb.radius, in: stage)
+		hurtHaptic.impactOccurred()
+		board.playBlast(r: b.r, c: b.c, cells: cells)
+
+		let walls = Blast.breaks(cells, in: stage, broken: brokenWalls[stageId] ?? [], rules: rules)
+		if !walls.isEmpty {
+			brokenWalls[stageId, default: []].formUnion(walls)
+			for key in walls {
+				let p = key.split(separator: ",").compactMap { Int($0) }
+				board.breakWall(r: p[0], c: p[1])
+			}
+			updateWalkable()
+			reveal(chests?.appearing(in: stageId, broken: brokenWalls[stageId] ?? [], appeared: appeared[stageId] ?? []) ?? [])
+		}
+
+		let before = field?.enemies ?? []
+		for hit in field?.blast(Set(cells.map { "\($0.r),\($0.c)" }), atk: combat.bomb.damage, now: gameMs) ?? [] {
+			if let target = before.first(where: { $0.id == hit.id }) { showHit(hit, on: target, board: board) }
+		}
+
+		guard var w = walker else { return }
+		let rolled = stones.roll(r: b.r, c: b.c, radius: combat.bomb.radius, enemies: field?.positions ?? [], hero: &w, in: stageId, rules)
+		guard !rolled.isEmpty else { return }
+		walker = w
+		for p in rolled { slideStone(p, seconds: 0.12 + Double(p.cells) * 0.07) }
+		if pressedButtons != shownPressed { refreshSwitches() }
 	}
 
 	/// 道具の一覧を開く（あいだは世界が止まる）
@@ -1055,7 +1171,7 @@ final class GameScene: SKScene {
 	private func showPicker() {
 		picker?.removeFromParent()
 		guard let atlas, let combat, let place else { return }
-		let n = ToolPickerNode(tools.ids.compactMap { combat.tools[$0] }, selected: pickerIndex, atlas: atlas, size: size,
+		let n = ToolPickerNode(tools.ids.compactMap { combat.tools[$0] }, counts: tools.ids.map(shownCount), selected: pickerIndex, atlas: atlas, size: size,
 							   center: CGPoint(x: place.board.midX, y: place.board.midY))
 		addChild(n)
 		picker = n
@@ -1263,6 +1379,12 @@ final class GameScene: SKScene {
 		switch d.kind {
 		case .rupee:
 			gainRupees(1)
+		case .bomb:
+			// 満タンなら消えるだけ（Web 版と同じ）。手に入れる前は落ちない
+			dropHaptic.impactOccurred()
+			if let combat, tools.owns("bomb"), gainBombs(combat.drops.bomb.count) {
+				messageBar?.show("×\(combat.drops.bomb.count)", icons: [("bombItem", "bombItem")])
+			}
 		case .heart:
 			dropHaptic.impactOccurred()
 			// 満タンなら消えるだけで、知らせは出さない（Web 版と同じ）
@@ -1287,6 +1409,8 @@ final class GameScene: SKScene {
 		switch kind {
 		case .rupee:
 			gainRupees(1, fromBush: true)
+		case .bomb:
+			break   // 茂みからは出ない
 		case .heart:
 			_ = health?.heal(1)
 			updateHearts()
@@ -1302,10 +1426,10 @@ final class GameScene: SKScene {
 		let travel = StageTravel(layer: layer, rules: rules, stones: { [layerName, stones] key in
 			let id = "\(layerName)/\(key)"
 			return stones.isLocked(id) ? stones.occupied(in: id) : []
-		}, open: { [layerName, cutBushes, keyRing, switches, stones] key in
+		}, open: { [layerName, cutBushes, brokenWalls, keyRing, switches, stones] key in
 			let id = "\(layerName)/\(key)"
 			let gates = layer.stages[key].map { switches.openGates(in: id, $0, rules.switches, pressed: stones.holding(in: id, $0, rules.switches)) } ?? []
-			return (cutBushes[id] ?? []).union(keyRing.opened(in: id)).union(gates).union(stones.opened(in: id))
+			return (cutBushes[id] ?? []).union(brokenWalls[id] ?? []).union(keyRing.opened(in: id)).union(gates).union(stones.opened(in: id))
 		})
 		switch travel.resolve(stageKey: stageKey, walker: w) {
 		case nil:
@@ -1337,7 +1461,10 @@ final class GameScene: SKScene {
 			guard let self else { return }
 			// 切った茂みが戻る部屋（Web 版 regrowBushes）は、出たら戻す
 			if self.walker?.stage.regrowBushes == true { self.cutBushes[self.stageId] = nil }
-			if let stage = self.walker?.stage { self.stones.left(self.stageId, stage) }
+			if let stage = self.walker?.stage {
+				self.stones.left(self.stageId, stage)
+				if let picked = self.pickedItems[self.stageId] { self.pickedItems[self.stageId] = FloorItems.kept(picked, leaving: stage, rules: rules) }
+			}
 			self.layerName = nextLayer
 			self.stageKey = next
 			self.stones.arrived(x2: x2, y2: y2, in: self.stageId)
@@ -1360,6 +1487,7 @@ final class GameScene: SKScene {
 	private func enterField() {
 		drops.clear()
 		shots.clear()
+		bombs.clear()
 		shotLooks = [:]
 		visited.insert(stageId)
 		guard let walker, let combat else { return }
@@ -1368,12 +1496,15 @@ final class GameScene: SKScene {
 
 	/// 120ms ごとに世界を1刻み進める
 	private func tickWorld() {
-		guard !isTransitioning, let combat, let walker, now - lastTickAt >= Double(combat.tickMs) / 1000 else { return }
+		guard !isTransitioning, let combat, walker != nil, now - lastTickAt >= Double(combat.tickMs) / 1000 else { return }
 		// 遅れが1刻みより大きい（起動・裏から戻った）ときは、まとめて進めずに今から数え直す
 		let tick = Double(combat.tickMs) / 1000
 		lastTickAt = now - lastTickAt < tick * 2 ? lastTickAt + tick : now
 		gameMs += combat.tickMs
 		for d in drops.expire(now: gameMs) { dropNodes.removeValue(forKey: d.id)?.removeFromParent() }
+		for b in bombs.due(now: gameMs) { explode(b) }
+		// 爆発で壁が壊れ、いがぐりが動いた後の姿で敵を動かす
+		guard let walker else { return }
 		let shield = gear.guarding(walker.dir, posing: swordClock.posing(at: now))
 		/// 体当たりを当てた敵＝当たりの知らせ（hitHero）は、予告が明けた知らせのすぐ後に来る
 		var slammer: String?
@@ -1487,18 +1618,22 @@ final class GameScene: SKScene {
 	private func strikeEnemy(_ w: Walker, board: BoardNode) -> Bool {
 		guard let combat, let at = field?.enemies,
 			  let hit = field?.strike(by: w, atk: combat.swords[heldSword.tier].atk, reach: combat.swordReach, now: gameMs) else { return false }
-		let target = at.first { $0.id == hit.id }
-		if let target { board.popDamage(hit.damage, at: target.pos) }
-		if hit.killed {
-			if let target, let atlas, let kind = rollDrop(combat.drops.fromEnemy) {
-				let d = drops.spawn(kind, r: Sword.tileIndex(target.pos.y2), c: Sword.tileIndex(target.pos.x2), now: gameMs, rules: combat.drops)
-				showDrop(d, on: board, atlas: atlas)
-			}
-			defeats.record(hit.id, in: stageId)
-			enemyNodes.removeValue(forKey: hit.id)?.removeFromParent()
-			revealAfterKill()
-		}
+		if let target = at.first(where: { $0.id == hit.id }) { showHit(hit, on: target, board: board) }
 		return true
+	}
+
+	/// 当たった敵の数字を出し、倒れたなら落とし物・記録・全滅で現れる物まで済ませる（剣と爆弾で共通）
+	private func showHit(_ hit: EnemyField.Strike, on target: Enemy, board: BoardNode) {
+		board.popDamage(hit.damage, at: target.pos)
+		guard hit.killed, let combat, let atlas else { return }
+		let weight = combat.drops.bombWeight(held: tools.counts["bomb"], limit: tools.limit("bomb", combat.tools))
+		if let kind = rollDrop({ combat.drops.fromEnemy(bombWeight: weight, $0) }) {
+			let d = drops.spawn(kind, r: Sword.tileIndex(target.pos.y2), c: Sword.tileIndex(target.pos.x2), now: gameMs, rules: combat.drops)
+			showDrop(d, on: board, atlas: atlas)
+		}
+		defeats.record(hit.id, in: stageId)
+		enemyNodes.removeValue(forKey: hit.id)?.removeFromParent()
+		revealAfterKill()
 	}
 
 	// MARK: - 話す・読む
@@ -1511,7 +1646,7 @@ final class GameScene: SKScene {
 	}
 
 	/// 歩けるようになったセル＝上の openCells と、開いた扉・門（また閉じる・絵が残る＝描かない物には入れない）
-	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)).union(openGates).union(stones.opened(in: stageId)) }
+	private var walkableCells: Set<String> { openCells.union(brokenWalls[stageId] ?? []).union(keyRing.opened(in: stageId)).union(openGates).union(stones.opened(in: stageId)) }
 
 	/// 歩けるセルを勇者に渡し直す。先に作ってから渡す＝walkableCells も walker を読む∴1つの文で書くと排他違反で落ちる
 	private func updateWalkable() {
