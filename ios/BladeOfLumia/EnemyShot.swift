@@ -4,7 +4,8 @@
 //   ・1刻みの移動は 0.4 マス以下に割って、そのつど 盤の外 → 壁 → 勇者 の順に見る（速くてもすり抜けない）
 //   ・壁 `#` と壊せる壁で消える。木・山・水の上は飛び越える（Web 版と同じ）
 //   ・勇者との縦横のずれがどちらも 0.5 マス未満なら当たって消える（無敵の間でも消える）
-// まだ移していない物：盾で防ぐ・打ち返す・音・矢と石などほかの投擲物。
+//   ・盾の正面に当たったときは、防いで消える（段16・Chests.swift の HeldGear）
+// まだ移していない物：打ち返す・音・矢と石などほかの投擲物。
 
 import Foundation
 
@@ -28,6 +29,8 @@ struct EnemyShots {
 		case removed(EnemyShot)
 		/// 勇者に当たった（引く前の攻撃力）。続けて removed も出る
 		case hitHero(atk: Int)
+		/// 盾で防いだ。続けて removed も出る
+		case blocked
 	}
 
 	static let spawnOffset = 0.8
@@ -49,8 +52,8 @@ struct EnemyShots {
 
 	mutating func clear() { items = [] }
 
-	/// 1刻み進める（敵が動いた後に呼ぶ＝投げた刻みから飛び始める）
-	mutating func tick(hero: Walker, blockedBy walls: Set<String>) -> [Event] {
+	/// 1刻み進める（敵が動いた後に呼ぶ＝投げた刻みから飛び始める）。shield＝盾が守っている向き（無ければ nil）
+	mutating func tick(hero: Walker, blockedBy walls: Set<String>, shield: Dir? = nil) -> [Event] {
 		var events: [Event] = []
 		items = items.compactMap { shot in
 			var s = shot
@@ -64,7 +67,8 @@ struct EnemyShots {
 					return nil
 				}
 				if abs(hero.col - s.x) < Self.hitRadius, abs(hero.row - s.y) < Self.hitRadius {
-					events += [.hitHero(atk: s.atk), .removed(s)]
+					let blocked = HeldGear.faces(shield, dx: Double(s.dx), dy: Double(s.dy))
+					events += [blocked ? .blocked : .hitHero(atk: s.atk), .removed(s)]
 					return nil
 				}
 			}

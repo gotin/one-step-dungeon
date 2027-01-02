@@ -101,6 +101,51 @@ extension BoardNode {
 	}
 }
 
+extension BoardNode {
+	/// 盾のある側に出る印（Web 版 showShieldBlockEffect の ✦＝防いだ／showShieldPierceEffect の ×＝盾では防げない攻撃が通った）
+	func popShieldMark(blocked: Bool, hero w: Walker) {
+		let l = SKLabelNode(text: blocked ? "✦" : "×")
+		l.fontName = "HiraginoSans-W6"
+		l.fontSize = cell * 0.7
+		l.fontColor = blocked ? SKColor(red: 1, green: 0.87, blue: 0.27, alpha: 1) : SKColor(red: 1, green: 0.24, blue: 0.19, alpha: 1)
+		l.verticalAlignmentMode = .center
+		let d = w.dir.delta
+		l.position = center(r: CGFloat(w.row) + CGFloat(d.dy) * 0.6, c: CGFloat(w.col) + CGFloat(d.dx) * 0.6)
+		l.zPosition = 125
+		l.setScale(0.5)
+		addChild(l)
+		l.run(.sequence([.scale(to: 1.3, duration: 0.14), .group([.scale(to: 1, duration: 0.21), .fadeOut(withDuration: 0.21)]), .removeFromParent()]))
+	}
+}
+
+/// 勇者が持つ盾の絵（勇者のノードの子＝歩くと一緒に動き、被弾の点滅も一緒に薄くなる）
+final class ShieldNode: SKSpriteNode {
+	private typealias Geo = (spr: String, flipX: Bool, ox: CGFloat, oy: CGFloat, w: CGFloat, h: CGFloat, behind: Bool)
+	/// 勇者のセルの左上からのずれと大きさ（セル単位）＝Web 版 render-chars.js addShieldOverlay をセル 48px で計算した値。
+	/// 勇者は左利き＝盾は右手。上向きは体の後ろに裏面が見える
+	private static let idle: [Dir: Geo] = [
+		.down: ("shield", false, -0.055, 0.345, 0.712, 0.712, false),
+		.right: ("shieldSide", false, 0.555, 0.333, 0.299, 0.774, false),
+		.left: ("shieldSide", true, 0.146, 0.333, 0.299, 0.774, false),
+		.up: ("shieldBack", false, 0.474, 0.458, 0.568, 0.568, true),
+	]
+	/// 剣を構えている間は右手の側へ回る（同 SHIELD_ATK_GEO）
+	private static let attack: [Dir: Geo] = [
+		.down: ("shieldSide", true, 0.095, 0.293, 0.299, 0.774, false),
+		.up: ("shieldSide", false, 0.615, 0.333, 0.299, 0.774, false),
+		.right: ("shield", false, 0.063, 0.503, 0.534, 0.534, false),
+		.left: ("shieldBack", false, 0.386, 0.590, 0.568, 0.351, true),
+	]
+
+	func show(_ dir: Dir, posing: Bool, palette: String, atlas: SpriteAtlas, cell: CGFloat) {
+		let g = (posing ? Self.attack : Self.idle)[dir]!
+		texture = atlas.texture(g.spr, palette: palette, flipX: g.flipX)
+		size = CGSize(width: g.w * cell, height: g.h * cell)
+		position = CGPoint(x: (g.ox + g.w / 2 - 0.5) * cell, y: (0.5 - g.oy - g.h / 2) * cell)
+		zPosition = g.behind ? -2 : 1
+	}
+}
+
 /// 床の落とし物の絵（段10）。マップに置いた物と同じくセルいっぱいの箱に描く（余白は絵の側にある）
 final class DropNode: SKSpriteNode {
 	init(_ d: FloorDrops.Drop, atlas: SpriteAtlas, board: BoardNode) {
@@ -156,10 +201,14 @@ final class WalletNode: SKNode {
 	}
 }
 
-/// 体力のハート（横一列・原点は列の中心）
+/// 体力のハート（5つごとに折り返す・原点は1段目の中心）
 final class HeartsNode: SKNode {
 	private unowned let atlas: SpriteAtlas
 	private var icons: [SKSpriteNode] = []
+	private static let perRow = 5
+	private static let rowStep: CGFloat = 26
+	/// 1段目より下へ伸びる高さ（財布をその下に置く）
+	private(set) var extraHeight: CGFloat = 0
 
 	init(atlas: SpriteAtlas) {
 		self.atlas = atlas
@@ -175,11 +224,15 @@ final class HeartsNode: SKNode {
 			let box: CGFloat = 48, step: CGFloat = 30
 			icons = hearts.indices.map { i in
 				let n = SKSpriteNode(color: .clear, size: CGSize(width: box, height: box))
-				n.position.x = (CGFloat(i) - CGFloat(hearts.count - 1) / 2) * step
+				let row = i / Self.perRow
+				// 2段になったら左をそろえる
+				let inRow = min(hearts.count, Self.perRow)
+				n.position = CGPoint(x: (CGFloat(i % Self.perRow) - CGFloat(inRow - 1) / 2) * step, y: -CGFloat(row) * Self.rowStep)
 				addChild(n)
 				return n
 			}
 		}
+		extraHeight = CGFloat(max(0, hearts.count - 1) / Self.perRow) * Self.rowStep
 		for (n, h) in zip(icons, hearts) { n.texture = atlas.texture(h.rawValue, palette: h.rawValue) }
 	}
 }

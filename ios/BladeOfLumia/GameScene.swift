@@ -3,6 +3,7 @@
 // 剣は始めは持っていない＝開始の画面に落ちている木の剣を拾うと振れる（段9・FloorItems.swift）。
 // 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
 // 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
+// 宝箱に乗ると開く。敵を全滅させると現れる宝箱・入口もある（段16・Chests.swift）。
 // 右上のボタンで操作の案を切り替える（実機で2案を触って選ぶため・選んだ案は覚えておく）。
 
 import SpriteKit
@@ -72,6 +73,16 @@ final class GameScene: SKScene {
 	/// この時刻（gameMs）までは入口に入らない（入口から着いた直後）
 	private var entersClosedUntil = 0
 
+	// MARK: 段16 宝箱・防具・盾
+	private var chests: ChestsFile?
+	/// 開けた宝箱・条件がそろって現れた物（画面 "層/列,行" → セル "行,列" の集合）
+	private var openedChests: [String: Set<String>] = [:]
+	private var appeared: [String: Set<String>] = [:]
+	private var gear = HeldGear()
+	private var heartPieces = HeartPieces()
+	private var shieldNode: ShieldNode?
+	private let blockHaptic = UIImpactFeedbackGenerator(style: .rigid)
+
 	// MARK: 段10 落とし物
 	private var drops = FloorDrops()
 	private var dropNodes: [Int: DropNode] = [:]
@@ -113,6 +124,7 @@ final class GameScene: SKScene {
 			combat = try Self.decode(CombatRules.self, "combat")
 			talkFile = try Self.decode(TalkFile.self, "talks")
 			enters = try Self.decode(EntersFile.self, "enters")
+			chests = try Self.decode(ChestsFile.self, "chests")
 		} catch {
 			showError(error.localizedDescription)
 			return
@@ -155,6 +167,7 @@ final class GameScene: SKScene {
 	///   -dropAlways YES         … 敵と茂みから必ず落ちる（ルピーとハートを交互に。heart / rupee と書けばその1種類だけ）
 	///   -hp 体力                … その体力で始める（ハート半分＝1）
 	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
+	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
@@ -179,6 +192,7 @@ final class GameScene: SKScene {
 		let hp = d.integer(forKey: "hp")
 		if let combat, hp > 0, hp < combat.heroMaxHp { _ = health?.takeDamage(combat.heroMaxHp - hp, now: 0, invincibleMs: 0) }
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
+		if let s = d.string(forKey: "shield").flatMap(Int.init), combat?.shields.indices.contains(s) == true { _ = gear.equipShield(s) }
 	}
 	#endif
 
@@ -266,13 +280,13 @@ final class GameScene: SKScene {
 		hearts.zPosition = 200
 		addChild(hearts)
 		heartsNode = hearts
-		updateHearts()
 		let wallet = WalletNode(atlas: atlas)
-		wallet.position = CGPoint(x: leftW / 2, y: size.height - 66)
+		wallet.position.x = leftW / 2
 		wallet.zPosition = 200
 		addChild(wallet)
 		wallet.show(rupees)
 		walletNode = wallet
+		updateHearts()
 
 		if conversation != nil { showDialog() }
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
@@ -286,8 +300,8 @@ final class GameScene: SKScene {
 		board?.removeFromParent()
 		// セルの大きさは整数の点にそろえる（端数で拡大するとセルの境目に下地がにじむ）
 		let cell = floor(min(size.height / CGFloat(stage.rows), size.width / CGFloat(stage.cols)))
-		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell,
-						  cleared: openCells.union(pickedItems[stageId] ?? []).union(enters?.hiddenCells(in: stageId) ?? []))
+		let gone = openCells.union(pickedItems[stageId] ?? []).union(openedChests[stageId] ?? []).union(hiddenCells)
+		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: gone)
 		let boardW = cell * CGFloat(stage.cols)
 		b.position = CGPoint(x: floor((size.width - boardW) / 2), y: floor((size.height - cell * CGFloat(stage.rows)) / 2))
 		addChild(b)
@@ -298,6 +312,7 @@ final class GameScene: SKScene {
 		h.zPosition = 100
 		b.addChild(h)
 		hero = h
+		shieldNode = nil
 		swordSprite = nil
 		fistSprite = nil
 		b.setAnimFrame(animFrame)
@@ -327,6 +342,13 @@ final class GameScene: SKScene {
 		// 構えている間は攻撃ポーズの絵（Web 版 game.js getHeroSpriteName の heroDAtk・heroUAtk・heroRAtk＝1コマ）
 		let posing = swordClock.posing(at: now)
 		hero.texture = atlas.texture(posing ? name + "Atk" : name, palette: "hero", frame: animFrame, flipX: walker.dir == .left)
+		guard let combat, let board, combat.shields.indices.contains(gear.shieldTier) else { return }
+		if shieldNode == nil {
+			let n = ShieldNode()
+			hero.addChild(n)
+			shieldNode = n
+		}
+		shieldNode?.show(walker.dir, posing: posing, palette: combat.shields[gear.shieldTier].pal, atlas: atlas, cell: board.cell)
 	}
 
 	private func placeHero(animated: Bool) {
@@ -389,7 +411,7 @@ final class GameScene: SKScene {
 		walker = w
 		placeHero(animated: moved)
 		if moved {
-			if !pickUpFloorItem() { pickUpDrop() }
+			if !pickUpFloorItem(), !openChest() { pickUpDrop() }
 			checkStageTransition()
 		}
 	}
@@ -417,6 +439,76 @@ final class GameScene: SKScene {
 						 icons: [(s.sprite, s.pal)])
 		updateSwordButton()
 		return true
+	}
+
+	// MARK: - 宝箱
+
+	/// 条件がそろうまで見えない物のうち、まだ現れていないセル
+	private var hiddenCells: Set<String> { (enters?.hiddenCells(in: stageId) ?? []).subtracting(appeared[stageId] ?? []) }
+
+	/// 今いるセルに宝箱があれば開ける（開かない宝箱の知らせを出したときも true）
+	private func openChest() -> Bool {
+		guard let walker, let (key, chest) = chests?.chest(under: walker, in: stageId, opened: openedChests[stageId] ?? []) else { return false }
+		if hiddenCells.contains(key) {
+			messageBar?.show("？ 何かが封印されているようだ…", seconds: 1.5)
+			return true
+		}
+		guard chest.ready else {
+			messageBar?.show("\(chest.name)が入っている…（まだ準備中）", icons: [("chest", "chest")])
+			return true
+		}
+		openedChests[stageId, default: []].insert(key)
+		let p = key.split(separator: ",").compactMap { Int($0) }
+		board?.removeObj(r: p[0], c: p[1])
+		grant(chest)
+		return true
+	}
+
+	/// 宝箱の中身を受け取る（Web 版 grantReward。知らせの長さは1文字 0.1 秒・最短 2 秒）
+	private func grant(_ chest: ChestsFile.Chest) {
+		guard let combat else { return }
+		let text: String
+		switch chest.kind {
+		case .rupee:
+			rupees += chest.value
+			walletNode?.show(rupees)
+			text = "ルピー ×\(chest.value)"
+		case .heart:
+			health?.addHeart(hpPerHeart: combat.hpPerHeart)
+			text = "ハートの器を手に入れた！"
+		case .heartPiece:
+			if heartPieces.add(perHeart: combat.heartPiecesPerHeart) {
+				health?.addHeart(hpPerHeart: combat.hpPerHeart)
+				text = "ハートのかけらが \(combat.heartPiecesPerHeart)つ そろった！ ハートの器になった！"
+			} else {
+				text = "ハートのかけらを手に入れた！（あと \(combat.heartPiecesPerHeart - heartPieces.count)つで ハートの器）"
+			}
+		case .armor:
+			let a = combat.armors[chest.value]
+			text = gear.equipArmor(chest.value) ? "\(a.name)を手に入れた！（DEF+\(a.def)）" : "\(a.name)を拾った（今の防具の方が強い）"
+		case .shield:
+			let s = combat.shields[chest.value]
+			text = gear.equipShield(chest.value) ? "\(s.name)を手に入れた！" : "\(s.name)を拾った（今の盾の方が強い）"
+			story.keys.insert("item:shield")
+			updateUnreadMarks()
+			updateHeroTexture()
+		case .other:
+			return
+		}
+		updateHearts()
+		pickHaptic.notificationOccurred(.success)
+		messageBar?.show(text, icons: [(chest.sprite, chest.palette)], seconds: max(2, Double(text.count) * 0.1))
+	}
+
+	/// 敵を倒した後に見る＝全滅で現れる宝箱・入口を出す
+	private func revealAfterKill() {
+		guard let field, let cells = chests?.appearing(in: stageId, enemiesLeft: field.enemies.count, appeared: appeared[stageId] ?? []), !cells.isEmpty else { return }
+		appeared[stageId, default: []].formUnion(cells)
+		for key in cells {
+			let p = key.split(separator: ",").compactMap { Int($0) }
+			board?.revealObj(r: p[0], c: p[1])
+		}
+		dropHaptic.impactOccurred()
 	}
 
 	// MARK: - 落とし物
@@ -495,7 +587,7 @@ final class GameScene: SKScene {
 
 	/// 入口の上に居れば、対になる入口へ移る
 	private func enterIfOnEntrance(_ w: Walker) {
-		guard let enters, let d = enters.destination(under: w, in: stageId, now: gameMs, closedUntil: entersClosedUntil) else { return }
+		guard let enters, let d = enters.destination(under: w, in: stageId, now: gameMs, closedUntil: entersClosedUntil, appeared: appeared[stageId] ?? []) else { return }
 		move(toLayer: d.layer, stage: d.stage, x2: d.col * 2, y2: d.row * 2) { [weak self] in
 			guard let self else { return }
 			self.entersClosedUntil = self.gameMs + enters.cooldownMs
@@ -544,6 +636,9 @@ final class GameScene: SKScene {
 		lastTickAt = now - lastTickAt < tick * 2 ? lastTickAt + tick : now
 		gameMs += combat.tickMs
 		for d in drops.expire(now: gameMs) { dropNodes.removeValue(forKey: d.id)?.removeFromParent() }
+		let shield = gear.guarding(walker.dir, posing: swordClock.posing(at: now))
+		/// 体当たりを当てた敵＝当たりの知らせ（hitHero）は、予告が明けた知らせのすぐ後に来る
+		var slammer: String?
 		for event in field?.tick(now: gameMs, hero: walker) ?? [] {
 			switch event {
 			case let .moved(id):
@@ -556,7 +651,13 @@ final class GameScene: SKScene {
 				}
 			case let .windupEnded(id):
 				enemyNodes[id]?.endWindup()
+				slammer = id
 			case let .hitHero(atk):
+				// 盾を向けていても体当たりは防げない＝通ったことを印で見せる（Web 版 noteShieldPierced）
+				if let e = field?.enemies.first(where: { $0.id == slammer }),
+				   HeldGear.faces(shield, dx: Double(walker.x2 - e.pos.x2), dy: Double(walker.y2 - e.pos.y2)) {
+					board?.popShieldMark(blocked: false, hero: walker)
+				}
 				hurtHero(atk, combat)
 			case let .threwSpear(id, from, dx, dy):
 				guard let meta = field?.enemies.first(where: { $0.id == id })?.meta, let spear = meta.spear else { break }
@@ -567,7 +668,7 @@ final class GameScene: SKScene {
 		}
 		for e in field?.enemies ?? [] { enemyNodes[e.id]?.flipX = e.facesLeft(toward: walker.pos) }
 		// 槍は敵が動いた後に飛ぶ（Web 版 gameTick の順＝投げた刻みから進む）
-		for event in shots.tick(hero: walker, blockedBy: shotWalls) {
+		for event in shots.tick(hero: walker, blockedBy: shotWalls, shield: shield) {
 			switch event {
 			case let .moved(shot):
 				updateShot(shot, seconds: tick)
@@ -575,6 +676,9 @@ final class GameScene: SKScene {
 				// 隣で投げると、投げた刻みのうちに当たる＝すぐ消すと槍が1度も映らない∴当たった所まで飛ばしてから消す
 				if let board { shotNodes.removeValue(forKey: shot.id)?.vanish(at: shot, on: board, seconds: tick) }
 				shotLooks[shot.id] = nil
+			case .blocked:
+				blockHaptic.impactOccurred()
+				board?.popShieldMark(blocked: true, hero: walker)
 			case let .hitHero(atk):
 				hurtHero(atk, combat)
 			}
@@ -590,7 +694,7 @@ final class GameScene: SKScene {
 	}
 
 	private func hurtHero(_ atk: Int, _ combat: CombatRules) {
-		guard health?.takeDamage(atk, now: gameMs, invincibleMs: combat.invincibleMs) == true else { return }
+		guard health?.takeDamage(atk, def: gear.defense(combat), now: gameMs, invincibleMs: combat.invincibleMs) == true else { return }
 		hurtHaptic.impactOccurred()
 		blinkFrom = now
 		updateHearts()
@@ -606,6 +710,7 @@ final class GameScene: SKScene {
 	private func updateHearts() {
 		guard let health, let combat else { return }
 		heartsNode?.show(health.hearts(hpPerHeart: combat.hpPerHeart))
+		walletNode?.position.y = size.height - 66 - (heartsNode?.extraHeight ?? 0)
 	}
 
 	private func showGameOver() {
@@ -623,7 +728,7 @@ final class GameScene: SKScene {
 		guard let combat else { return }
 		gameOverNode?.removeFromParent()
 		gameOverNode = nil
-		health = HeroHealth(maxHp: combat.heroMaxHp)
+		health = HeroHealth(maxHp: health?.maxHp ?? combat.heroMaxHp)
 		blinkFrom = -.infinity
 		updateHearts()
 		enterField()
@@ -643,6 +748,7 @@ final class GameScene: SKScene {
 			}
 			defeats.record(hit.id, in: stageId)
 			enemyNodes.removeValue(forKey: hit.id)?.removeFromParent()
+			revealAfterKill()
 		}
 		return true
 	}
