@@ -441,3 +441,33 @@ test('⑫ 門の開いた姿とスイッチのつながり・スイッチで現�
 	expect([count.links > 50, count.appear, count.openBase > 20, count.sluice > 10]).toEqual([true, 12, true, true]);
 	for (const s of ['lever', 'button', 'switchRed', 'switchBlu']) expect(out.sprites.sprites[s].frames.length, s).toBe(2);
 });
+
+// ⑬ 押す石（段22）
+test('⑬ 石の決まりと、床ボタン・石で現れる物が元のデータと同じ', () => {
+	expect(out.rules.stones).toEqual({ tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: C.STONE_PUSH_COOLDOWN_MS });
+	const count = { allSwitchesOn: 0, stonesPlaced: 0, stones: 0 };
+	for (const [id, st] of Object.entries(out.cells.stages)) {
+		const [layerKey, stageKey] = id.split('/');
+		const src = out.map.layers[layerKey].stages[stageKey];
+		for (const trigger of ['allSwitchesOn', 'stonesPlaced']) {
+			const want = Object.entries(src.showConditions ?? {}).filter(([, c]) => c.trigger === trigger).map(([key]) => key);
+			expect(out.chests[trigger][id] ?? [], `${id} ${trigger}`).toEqual(want);
+			// iPhone 版が隠して出せるのは宝箱・鍵・入口だけ
+			for (const key of want) expect(out.enters.hidden[id], id).toContain(key);
+			count[trigger] += want.length;
+		}
+		for (let r = 0; r < st.rows; r++) for (let c = 0; c < st.cols; c++) {
+			if (src.tiles[r][c] !== TILE.STONE) continue;
+			const look = out.cells.looks[st.cells[r][c]], at = `${id} ${r},${c}`;
+			// 石は絵ごと動かす＝元のセルの平色が床の色でないと、動いた後に石の色が残る
+			expect(look.obj, at).toEqual(['block', 'block']);
+			expect(look.base, at).toBe(cellBaseColor(TILE.FLOOR, src.bgTiles?.[`${r},${c}`]));
+			count.stones++;
+		}
+	}
+	expect([count.allSwitchesOn, count.stonesPlaced, count.stones > 90]).toEqual([3, 10, true]);
+	// 段22-2：沈んだ石の下に敷く絵・乗ると石が固まるセル
+	expect(out.sprites.sprites.cooledCrust).toBeTruthy();
+	for (const pal of ['cooledCrust', 'mireCrust']) expect(out.sprites.palettes[pal], pal).toEqual(PAL[pal]);
+	expect(out.map.layers.dungeon_8.stages['2,4'].lockStonesAt).toEqual(['7,6', '8,6']);
+});

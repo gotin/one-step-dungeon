@@ -12,6 +12,11 @@ struct CellsFile: Decodable {
 		let sprite: String
 		let palette: String
 		let flipX: Bool
+		init(sprite: String, palette: String) {
+			self.sprite = sprite
+			self.palette = palette
+			flipX = false
+		}
 		init(from decoder: Decoder) throws {
 			var c = try decoder.unkeyedContainer()
 			sprite = try c.decode(String.self)
@@ -157,6 +162,89 @@ final class BoardNode: SKNode {
 			gateFrames[key] = addSprite(p, frames: [0], at: n.position, z: n.zPosition, atlas: atlas)
 		}
 		gateFrames[key]?.isHidden = !open
+	}
+
+	enum StoneMark { case none, onButton, locked }
+
+	/// 動かした石（origin＝元のセル）を (r, c) へ。seconds が 0 ならすぐ置く。氷の上を滑る石は終わりでゆるめる
+	func moveStone(_ origin: String, r: Int, c: Int, seconds: TimeInterval = 0, slides: Bool = false) {
+		guard let n = objNodes[origin] else { return }
+		n.zPosition = 50   // 床の物の上・落とし物（80）と敵と勇者の下
+		let to = center(r: CGFloat(r), c: CGFloat(c))
+		n.removeAction(forKey: "push")
+		guard seconds > 0 else { return n.position = to }
+		let move = SKAction.move(to: to, duration: seconds)
+		if slides { move.timingMode = .easeOut }
+		n.run(move, withKey: "push")
+	}
+
+	/// 石（origin＝元のセル）を溶岩・底なし沼の (r, c) へ沈める。流れる絵の上に黒いかさぶた（泥の縁）を敷き、その上に石を残す
+	/// ＝歩ける足場に見える（Web 版 render-board.js の lavaCooledAt の分岐）。seconds が 0 ならすぐ置く
+	func sinkStone(_ origin: String, r: Int, c: Int, mire: Bool, seconds: TimeInterval = 0, landed: (() -> Void)? = nil) {
+		guard let n = objNodes[origin], let atlas else { return }
+		markStone(origin, .none)
+		moveStone(origin, r: r, c: c, seconds: seconds)
+		let at = center(r: CGFloat(r), c: CGFloat(c))
+		let settle = { [weak self, weak n] in
+			guard let self, let n else { return }
+			n.zPosition = 49   // 後から上へ転がってくる石（50）の下
+			let crust = self.addSprite(.init(sprite: "cooledCrust", palette: mire ? "mireCrust" : "cooledCrust"), at: at, z: 48, atlas: atlas)
+			crust?.name = "crust"
+			guard seconds > 0 else { return }
+			landed?()
+			if !mire { self.playCooling(crust, stone: n, at: at) }
+		}
+		guard seconds > 0 else { return settle() }
+		n.run(.sequence([.wait(forDuration: seconds), .run(settle)]), withKey: "sink")
+	}
+
+	/// 溶岩が冷えて固まる様子＝かさぶたが内から広がり、石が沈み込み、湯気が上がる（Web 版 board.css .lava-cooling）
+	private func playCooling(_ crust: SKSpriteNode?, stone: SKSpriteNode, at: CGPoint) {
+		crust?.setScale(0.35)
+		crust?.run(.sequence([.scale(to: 1.06, duration: 0.36), .scale(to: 1, duration: 0.24)]))
+		stone.position = CGPoint(x: at.x, y: at.y + cell / 8)
+		let drop = SKAction.move(to: at, duration: 0.35)
+		drop.timingMode = .easeIn
+		stone.run(drop, withKey: "push")
+		for (i, x) in [-0.23, 0.05, 0.25].enumerated() {
+			let puff = SKShapeNode(circleOfRadius: cell * (i == 1 ? 0.15 : 0.13))
+			puff.fillColor = SKColor(red: 235 / 255, green: 235 / 255, blue: 230 / 255, alpha: 0.85)
+			puff.strokeColor = .clear
+			puff.position = CGPoint(x: at.x + cell * x, y: at.y)
+			puff.zPosition = 110
+			puff.alpha = 0
+			puff.setScale(0.5)
+			addChild(puff)
+			puff.run(.sequence([
+				.wait(forDuration: 0.05 + Double(i) * 0.1),
+				.group([
+					.moveBy(x: 0, y: cell * 0.7, duration: 0.9), .scale(to: 1.4, duration: 0.9),
+					.sequence([.fadeAlpha(to: 0.85, duration: 0.22), .fadeOut(withDuration: 0.68)]),
+				]),
+				.removeFromParent(),
+			]))
+		}
+	}
+
+	/// 石の印＝ボタンの上は緑の光・固まったら金の枠（Web 版 render-chars.js addStoneGlow・addStoneLockedMark）
+	func markStone(_ origin: String, _ mark: StoneMark) {
+		guard let n = objNodes[origin] else { return }
+		n.childNode(withName: "mark")?.removeFromParent()
+		guard mark != .none else { return }
+		let side = cell - 2
+		let box = SKShapeNode(rectOf: CGSize(width: side, height: side), cornerRadius: 3)
+		box.name = "mark"
+		box.zPosition = 1
+		box.lineWidth = 2
+		if mark == .locked {
+			box.fillColor = .clear
+			box.strokeColor = SKColor(red: 1, green: 230 / 255, blue: 140 / 255, alpha: 0.8)
+		} else {
+			box.fillColor = SKColor(red: 80 / 255, green: 1, blue: 100 / 255, alpha: 0.38)
+			box.strokeColor = SKColor(red: 60 / 255, green: 1, blue: 80 / 255, alpha: 0.6)
+			box.run(.repeatForever(.sequence([.fadeAlpha(to: 0.6, duration: 0.6), .fadeAlpha(to: 1, duration: 0.6)])))
+		}
+		n.addChild(box)
 	}
 
 	/// 描かずにおいた物の絵を出す（条件がそろって現れた宝箱・入口）

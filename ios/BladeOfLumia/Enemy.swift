@@ -186,18 +186,22 @@ struct EnemyField {
 
 	// MARK: 1 tick（120ms）
 
+	/// 追う敵の行く手の石を押す（段22）。敵の位置・向き・ほかの敵を受け取り、押せたら新しい勇者（歩けるセルが変わった物）を返す
+	typealias PushStone = (HalfPos, Dir, [HalfPos]) -> Walker?
+
 	/// 世界を1刻み進める。now＝論理時刻（ミリ秒）・hero＝勇者（地形と切った茂みもここから読む）
-	mutating func tick(now: Int, hero: Walker) -> [Event] {
+	mutating func tick(now: Int, hero: Walker, push: PushStone = { _, _, _ in nil }) -> [Event] {
 		var events: [Event] = []
+		var hero = hero
 		for i in enemies.indices {
 			let from = enemies[i].pos
-			step(i, now: now, hero: hero, events: &events)
+			step(i, now: now, hero: &hero, push: push, events: &events)
 			if enemies[i].pos != from { events.append(.moved(enemies[i].id)) }
 		}
 		return events
 	}
 
-	private mutating func step(_ i: Int, now: Int, hero: Walker, events: inout [Event]) {
+	private mutating func step(_ i: Int, now: Int, hero: inout Walker, push: PushStone, events: inout [Event]) {
 		// ① 立っている予告を先に解決する（この刻みは動かない）
 		var busy = false
 		if let at = enemies[i].slamAt {
@@ -221,7 +225,7 @@ struct EnemyField {
 			} else if roaming {
 				roam(i, now: now, hero: hero)
 			} else {
-				chase(i, hero: hero)
+				chase(i, hero: &hero, push: push)
 			}
 		}
 		// ④ 間合いに入っていれば攻撃する（体当たりは予告から・槍はその場で投げる）
@@ -272,11 +276,11 @@ struct EnemyField {
 		return true
 	}
 
-	private mutating func chase(_ i: Int, hero: Walker) {
+	private mutating func chase(_ i: Int, hero: inout Walker, push: PushStone) {
 		guard takesStep(i) else { return }
 		let dx = hero.x2 - enemies[i].pos.x2, dy = hero.y2 - enemies[i].pos.y2
 		guard dx != 0 || dy != 0 else { return }
-		_ = advance(i, dx: dx, dy: dy, hero: hero)
+		_ = advance(i, dx: dx, dy: dy, hero: &hero, push: push)
 		face(i, dx: dx, dy: dy)
 	}
 
@@ -305,7 +309,8 @@ struct EnemyField {
 		guard let t = enemies[i].roamTarget else { return rest(i, cfg, now: now) }
 		guard takesStep(i) else { return }
 		let dx = t.c * 2 - enemies[i].pos.x2, dy = t.r * 2 - enemies[i].pos.y2
-		guard let moved = advance(i, dx: dx, dy: dy, hero: hero) else { return rest(i, cfg, now: now) }
+		var ground = hero
+		guard let moved = advance(i, dx: dx, dy: dy, hero: &ground, push: { _, _, _ in nil }) else { return rest(i, cfg, now: now) }
 		enemies[i].dir = moved
 		if enemies[i].pos == HalfPos(x2: t.c * 2, y2: t.r * 2) { rest(i, cfg, now: now) }
 	}
@@ -320,13 +325,18 @@ struct EnemyField {
 		return nil
 	}
 
-	/// (dx, dy) の方へ半マス。長い軸を先に試し、塞がれていればもう片方。進んだ向きを返す
-	private mutating func advance(_ i: Int, dx: Int, dy: Int, hero: Walker) -> Dir? {
+	/// (dx, dy) の方へ半マス。長い軸を先に試し、塞がれていれば石を押してみて、だめならもう片方。進んだ向きを返す
+	private mutating func advance(_ i: Int, dx: Int, dy: Int, hero: inout Walker, push: PushStone) -> Dir? {
 		let v: Dir? = dy == 0 ? nil : (dy > 0 ? .down : .up)
 		let h: Dir? = dx == 0 ? nil : (dx > 0 ? .right : .left)
 		for d in (abs(dy) >= abs(dx) ? [v, h] : [h, v]).compactMap({ $0 }) {
 			let p = HalfPos(x2: enemies[i].pos.x2 + d.delta.dx, y2: enemies[i].pos.y2 + d.delta.dy)
 			if canStand(i, p, hero: hero) {
+				enemies[i].pos = p
+				return d
+			}
+			if let pushed = push(enemies[i].pos, d, enemies.indices.filter { $0 != i }.map { enemies[$0].pos }) {
+				hero = pushed
 				enemies[i].pos = p
 				return d
 			}

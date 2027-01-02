@@ -47,7 +47,7 @@ import { UI_ICON, iconInk, rewardIconKey, tierIconSpec } from '../shared/ui-icon
 import {
 	TICK_MS, INVINCIBLE_MS, HP_PER_HEART, SWORD_REACH, MELEE_FREEZE_MS,
 	SLAM_RANGE, SLAM_WINDUP_MS, SLAM_COOLDOWN_MS, RESPAWN_MOVES,
-	ENEMY_DROP_RATE, ENEMY_DROP_WEIGHTS, BUSH_DROP_RATES, FLOOR_DROP_LIFE_MS, DROP_OFFSETS,
+	ENEMY_DROP_RATE, ENEMY_DROP_WEIGHTS, BUSH_DROP_RATES, FLOOR_DROP_LIFE_MS, DROP_OFFSETS, STONE_PUSH_COOLDOWN_MS,
 } from '../game/constants.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -174,6 +174,10 @@ part('rupee', 'rupeeBlue');
 part('bush', 'bush');
 // 鍵の数と知らせの絵（段19）
 part('key', 'key');
+
+// 溶岩・底なし沼に沈んだ石の下に敷く絵（段22-2・game/render-board.js の lavaCooledAt の分岐）
+part('cooledCrust', 'cooledCrust');
+part('cooledCrust', 'mireCrust');
 
 // 未読の目的地の吹き出し（段13）
 part('markBubble', 'markBubble');
@@ -345,6 +349,8 @@ const rules = {
 		button: TILE.BUTTON, lever: TILE.SWITCH, gate: TILE.GATE, tide: TILE.TIDE_GATE,
 		red: TILE.SWITCH_RED, blue: TILE.SWITCH_BLUE, gateRed: TILE.GATE_RED, gateBlue: TILE.GATE_BLUE,
 	},
+	// 押す石（段22・決まりは iPhone 版の Stones.swift）。stops＝歩けるけれど石は入れない（game/player.js stoneCanEnter）
+	stones: { tile: TILE.STONE, stops: [TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.CHEST], ice: TILE.ICE, lava: TILE.LAVA, mud: TILE.MUD, pushMs: STONE_PUSH_COOLDOWN_MS },
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない
@@ -352,7 +358,7 @@ const rules = {
 };
 console.log(write('rules.json', rules));
 // ── ⑦ 入口 ────────────────────────────────────────────────────
-// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅（段16・下の killAll）とスイッチ（段21・switchOn）＝ほかはずっと隠れる。
+// 条件（showConditions）がそろうまで描かれない物（game/render-board.js）。iPhone 版にある条件は全滅（段16・下の killAll）・スイッチ（段21・switchOn）・床ボタンと石（段22・allSwitchesOn と stonesPlaced）＝ほかはずっと隠れる。
 // 穴・床に付いた条件は「橋が架かる」などで、始めの見た目は変わらない＝ここに入れない
 const APPEARING_TILES = new Set([TILE.MAP_ENTER, TILE.CHEST, TILE.KEY]);
 const registry = buildExitRegistry(map);
@@ -362,6 +368,8 @@ const hidden = {};
 const killAll = {};
 // スイッチが入ると現れる物 → そのスイッチ（段21）
 const switchOn = {};
+// 全部の床ボタンが入る・全部の床ボタンに石が載ると現れる物（段22）
+const byButtons = { allSwitchesOn: {}, stonesPlaced: {} };
 for (const [layerKey, layer] of Object.entries(map.layers)) {
 	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
 		const id = `${layerKey}/${stageKey}`;
@@ -379,12 +387,13 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 		for (const key of cells) {
 			const c = st.showConditions[key];
 			if (c.trigger === 'switchOn') (switchOn[id] ??= {})[key] = c.switchId;
+			if (byButtons[c.trigger]) (byButtons[c.trigger][id] ??= []).push(key);
 		}
 	}
 }
 // cooldownMs＝着いた直後に入り直さない時間（game/game.js mapEnterCooldownUntil の 1500。export されていない∴ spec で突き合わせる）
 console.log(write('enters.json', { version: 1, cooldownMs: 1500, stages: enterStages, hidden }));
-console.log(write('chests.json', { version: 1, stages: chestStages, killAll, switchOn }));
+console.log(write('chests.json', { version: 1, stages: chestStages, killAll, switchOn, ...byButtons }));
 // ── ⑨ ポーズ画面の地図 ────────────────────────────────────────
 // 地図が床に落ちている層だけ＝ほかの層では地図が手に入らない。
 const glanceColors = [];

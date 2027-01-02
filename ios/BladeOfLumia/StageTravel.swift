@@ -21,6 +21,8 @@ struct StageTravel {
 
 	let layer: MapFile.Layer
 	let rules: WalkRules
+	/// 画面 "列,行" → 固まった石のセル＝着地できない（段22）
+	var stones: (String) -> Set<String> = { _ in [] }
 	/// 画面 "列,行" → 今は開いているセル（切った茂み・開いた扉・開いた門）＝着地できる
 	var open: (String) -> Set<String> = { _ in [] }
 
@@ -54,6 +56,8 @@ struct StageTravel {
 		case .left: x2 = (dest.cols - 1) * 2
 		case .right: x2 = 0
 		}
+		let blocked = stones(nextKey)
+		if Walker.cells(x2: x2, y2: y2).contains(where: { blocked.contains("\($0.r),\($0.c)") }) { return back }
 		if arrivalIsWall(dest, x2: x2, y2: y2, open: open(nextKey)) { return back }
 		return .move(stage: nextKey, x2: x2, y2: y2)
 	}
