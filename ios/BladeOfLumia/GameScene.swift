@@ -1,5 +1,6 @@
 // 段3〜7：画面を描き、勇者をタッチで歩かせ、画面の端から隣の画面へ移り、剣を振って茂みを切り、敵と戦う。
-// 横持ち＝盤面を画面の高さいっぱいに真ん中へ。左の空きに移動の操作（十字キーかスティック）・右の空きに剣のボタン。
+// 横持ち＝盤面を画面の高さいっぱいに。左の空きに移動の操作（十字キーかスティック）・右の空きに剣と走るのボタン。
+// 置き場所は ScreenLayout.swift が決める（島のある側を避ける・向きが変わったら並べ直す）。
 // 剣は始めは持っていない＝開始の画面に落ちている木の剣を拾うと振れる（段9・FloorItems.swift）。
 // 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
 // 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
@@ -28,6 +29,11 @@ final class GameScene: SKScene {
 	private var keyboard: KeyboardControl?
 	private var styleButton: SKLabelNode?
 	private var touchOwners: [ObjectIdentifier: MoveControl] = [:]
+	/// 今の並べ方と、それを決めた島の側・幅（向きが変わったかを見る）
+	private var place: ScreenLayout?
+	private var island: (side: ScreenLayout.Island, inset: CGFloat) = (.none, 0)
+	/// 画面に出しているボタン（道具はまだ移していない＝出さない）
+	private var shownButtons: Set<ScreenLayout.Button> = [.sword, .dash]
 
 	// MARK: 走るボタン（試し・2027-01-02 ユーザー「右側のどこかにおくだけでもいい？試してみる価値はありそう」）
 	// 押している間だけ走る。試しのあいだは最初から使える＝残すと決まったら、疾風の靴を持つまで隠す（Web 版と同じ）
@@ -179,6 +185,8 @@ final class GameScene: SKScene {
 	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
 	///   -autoDash YES           … 走るボタンを押し続ける
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
+	///   -toolSlots YES          … 道具のボタン2つの置き場所を見せる（押しても何も起きない）
+	///   -orientation left/right … 島が画面のその側に来る向きにする
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
@@ -203,6 +211,11 @@ final class GameScene: SKScene {
 		let hp = d.integer(forKey: "hp")
 		if let combat, hp > 0, hp < combat.heroMaxHp { _ = health?.takeDamage(combat.heroMaxHp - hp, now: 0, invincibleMs: 0) }
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
+		if d.bool(forKey: "toolSlots") { shownButtons.formUnion([.useTool, .switchTool]) }
+		if let side = d.string(forKey: "orientation") {
+			let mask: UIInterfaceOrientationMask = side == "left" ? .landscapeRight : .landscapeLeft
+			view?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+		}
 		if let s = d.string(forKey: "shield").flatMap(Int.init), combat?.shields.indices.contains(s) == true { _ = gear.equipShield(s) }
 	}
 	#endif
@@ -220,28 +233,41 @@ final class GameScene: SKScene {
 
 	// MARK: - 並べる
 
-	/// 全部を並べ直す（起動・画面の大きさが変わった・操作の案を切り替えた）
+	/// 島が画面のどちら側か。安全領域は左右とも同じ幅で返るので、画面の向きで決める
+	///   landscapeRight＝端末の上（島）が左・landscapeLeft＝右
+	private func currentIsland() -> (side: ScreenLayout.Island, inset: CGFloat) {
+		guard let window = view?.window, let scene = window.windowScene else { return island }
+		let inset = max(window.safeAreaInsets.left, window.safeAreaInsets.right)
+		guard inset > 0 else { return (.none, 0) }
+		return (scene.effectiveGeometry.interfaceOrientation == .landscapeLeft ? .right : .left, inset)
+	}
+
+	/// 横向きのまま上下を返しても画面の大きさは変わらない（didChangeSize が来ない）＝毎コマ見て、変わったら並べ直す
+	private func relayoutIfTurned() {
+		let i = currentIsland()
+		if i != island { layout() }
+	}
+
+	/// 全部を並べ直す（起動・画面の大きさや向きが変わった・操作の案を切り替えた）
 	private func layout() {
 		guard let atlas, size.height > 0 else { return }
+		island = currentIsland()
 		removeAllChildren()
 		touchOwners.removeAll()
-		guard let b = buildBoard() else { return }
-		let boardW = b.cell * CGFloat(b.cols)
+		guard let b = buildBoard(), let place else { return }
 
-		// 左の空き（盤面の左端まで）に移動の操作
-		let leftW = b.position.x
+		// 左の空きに移動の操作
 		switch style {
 		case .dpad:
-			let d = DPadControl(button: min(64, floor((leftW - 16) / 3)))
-			d.position = CGPoint(x: leftW / 2, y: size.height * 0.38)
+			let d = DPadControl(button: place.dpadButton)
+			d.position = place.dpadCenter
 			control = d
 			addChild(d)
 		case .stick:
 			let s = StickControl()
-			s.area = CGRect(x: 0, y: 0, width: size.width / 2, height: size.height * 0.85)
+			s.area = CGRect(x: 0, y: 0, width: place.board.midX, height: size.height * 0.85)
 			s.position = .zero
-			let hintPos = CGPoint(x: leftW / 2, y: size.height * 0.38)
-			s.children.first?.position = hintPos
+			s.children.first?.position = place.dpadCenter
 			control = s
 			addChild(s)
 		}
@@ -252,65 +278,39 @@ final class GameScene: SKScene {
 		btn.fontSize = 13
 		btn.fontColor = SKColor(white: 1, alpha: 0.75)
 		btn.horizontalAlignmentMode = .center
-		btn.position = CGPoint(x: b.position.x + boardW + (size.width - b.position.x - boardW) / 2, y: size.height - 40)
+		btn.position = CGPoint(x: place.right.midX, y: size.height - 40)
 		btn.zPosition = 200
 		addChild(btn)
 		styleButton = btn
 
-		// 右の空き（盤面の右端から画面の右端まで）に剣のボタン＝右の親指（⑥ 横持ち）
-		let rightX = b.position.x + boardW
-		let radius = min(40, floor((size.width - rightX - 16) / 2))
-		let sb = SKShapeNode(circleOfRadius: radius)
-		sb.fillColor = SKColor(white: 1, alpha: 0.12)
-		sb.strokeColor = SKColor(white: 1, alpha: 0.4)
-		sb.lineWidth = 2
-		sb.position = CGPoint(x: rightX + (size.width - rightX) / 2, y: size.height * 0.32)
-		sb.zPosition = 200
-		let label = SKLabelNode(text: "剣")
-		label.fontName = "HiraginoSans-W6"
-		label.fontSize = radius * 0.6
-		label.fontColor = SKColor(white: 1, alpha: 0.8)
-		label.verticalAlignmentMode = .center
-		sb.addChild(label)
-		swordLabel = label
-		addChild(sb)
-		swordButton = sb
+		// 右の空きのボタン＝右の親指（⑥ 横持ち）
 		swordTouches.removeAll()
-		updateSwordButton()
-
-		// 走るボタン＝剣のボタンのすぐ上（同じ右の親指）。剣より小さくして押し間違いを減らす
-		let dashRadius = radius * 0.75
-		let db = SKShapeNode(circleOfRadius: dashRadius)
-		db.fillColor = SKColor(white: 1, alpha: 0.12)
-		db.strokeColor = SKColor(white: 1, alpha: 0.4)
-		db.lineWidth = 2
-		db.position = CGPoint(x: sb.position.x, y: sb.position.y + radius + dashRadius + 18)
-		db.zPosition = 200
-		let dashLabel = SKLabelNode(text: "走る")
-		dashLabel.fontName = "HiraginoSans-W6"
-		dashLabel.fontSize = dashRadius * 0.5
-		dashLabel.fontColor = SKColor(white: 1, alpha: 0.8)
-		dashLabel.verticalAlignmentMode = .center
-		db.addChild(dashLabel)
-		addChild(db)
-		dashButton = db
 		dashTouches.removeAll()
+		let sword = addButton(.sword, "剣", place)
+		swordButton = sword.node
+		swordLabel = sword.label
+		updateSwordButton()
+		dashButton = addButton(.dash, "走る", place).node
+		#if DEBUG
+		if shownButtons.contains(.useTool) { _ = addButton(.useTool, "道具", place) }
+		if shownButtons.contains(.switchTool) { _ = addButton(.switchTool, "替える", place) }
+		#endif
 
 		// 知らせ（Web 版 #msg-bar）は盤面の下の端に重ねる
 		let bar = MessageBar(atlas: atlas)
-		bar.position = CGPoint(x: b.position.x + boardW / 2, y: b.position.y + 28)
+		bar.position = CGPoint(x: place.board.midX, y: b.position.y + 28)
 		bar.zPosition = 300
 		addChild(bar)
 		messageBar = bar
 
 		// 左の空きの上に体力（スティックは画面の上 15% を受け持たない＝指とぶつからない）
-		let hearts = HeartsNode(atlas: atlas)
-		hearts.position = CGPoint(x: leftW / 2, y: size.height - 34)
+		let hearts = HeartsNode(atlas: atlas, layout: place)
+		hearts.position = CGPoint(x: place.left.midX, y: size.height - 34)
 		hearts.zPosition = 200
 		addChild(hearts)
 		heartsNode = hearts
 		let wallet = WalletNode(atlas: atlas)
-		wallet.position.x = leftW / 2
+		wallet.position.x = place.left.midX
 		wallet.zPosition = 200
 		addChild(wallet)
 		wallet.show(rupees)
@@ -322,17 +322,35 @@ final class GameScene: SKScene {
 		if gameOverNode != nil { showGameOver() }
 	}
 
+	private func addButton(_ button: ScreenLayout.Button, _ text: String, _ place: ScreenLayout) -> (node: SKShapeNode, label: SKLabelNode) {
+		let c = place.buttons[button]!
+		let n = SKShapeNode(circleOfRadius: c.radius)
+		n.fillColor = SKColor(white: 1, alpha: 0.12)
+		n.strokeColor = SKColor(white: 1, alpha: 0.4)
+		n.lineWidth = 2
+		n.position = c.center
+		n.zPosition = 200
+		let label = SKLabelNode(text: text)
+		label.fontName = "HiraginoSans-W6"
+		label.fontSize = c.radius * (text.count == 1 ? 0.6 : text.count == 2 ? 0.5 : 0.42)
+		label.fontColor = SKColor(white: 1, alpha: 0.8)
+		label.verticalAlignmentMode = .center
+		n.addChild(label)
+		addChild(n)
+		return (n, label)
+	}
+
 	/// 今の画面の盤面と勇者だけを作り直す（画面を移ったとき＝操作のノードと押している指はそのまま）
 	@discardableResult
 	private func buildBoard() -> BoardNode? {
 		guard let atlas, let cells, let stage = cells.stages["\(layerName)/\(stageKey)"] else { return nil }
 		board?.removeFromParent()
-		// セルの大きさは整数の点にそろえる（端数で拡大するとセルの境目に下地がにじむ）
-		let cell = floor(min(size.height / CGFloat(stage.rows), size.width / CGFloat(stage.cols)))
+		let place = ScreenLayout(size: size, island: island.side, inset: island.inset, rows: stage.rows, cols: stage.cols)
+		self.place = place
+		let cell = place.cell
 		let gone = openCells.union(pickedItems[stageId] ?? []).union(openedChests[stageId] ?? []).union(hiddenCells)
 		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: gone)
-		let boardW = cell * CGFloat(stage.cols)
-		b.position = CGPoint(x: floor((size.width - boardW) / 2), y: floor((size.height - cell * CGFloat(stage.rows)) / 2))
+		b.position = place.board.origin
 		addChild(b)
 		board = b
 
@@ -396,6 +414,7 @@ final class GameScene: SKScene {
 
 	override func update(_ currentTime: TimeInterval) {
 		now = currentTime
+		if atlas != nil { relayoutIfTurned() }
 		let f = Int(currentTime / Self.animSeconds) % 12
 		if f != animFrame {
 			animFrame = f
@@ -921,14 +940,6 @@ final class GameScene: SKScene {
 		}
 	}
 
-	private func swordButtonHit(_ p: CGPoint) -> Bool { hit(swordButton, p) }
-
-	private func hit(_ button: SKShapeNode?, _ p: CGPoint) -> Bool {
-		guard let button else { return false }
-		// 指の当たりは見た目より少し広く取る（親指は的の縁を押しがち）
-		return hypot(p.x - button.position.x, p.y - button.position.y) <= button.frame.width / 2 * 1.35
-	}
-
 	/// ボタンの字＝目の前に人がいれば「話す」・看板なら「読む」。
 	/// 話す相手も剣も無いあいだは薄くする（押せば「剣を持っていない！」と出る）
 	private func updateSwordButton() {
@@ -967,15 +978,18 @@ final class GameScene: SKScene {
 				layout()
 				return
 			}
-			if swordButtonHit(p) {
-				swordTouches.insert(ObjectIdentifier(t))
-				highlightSwordButton()
-				pressAction()
-				continue
-			}
-			if hit(dashButton, p) {
-				dashTouches.insert(ObjectIdentifier(t))
-				highlightDashButton()
+			if let button = place?.button(at: p, among: shownButtons) {
+				switch button {
+				case .sword:
+					swordTouches.insert(ObjectIdentifier(t))
+					highlightSwordButton()
+					pressAction()
+				case .dash:
+					dashTouches.insert(ObjectIdentifier(t))
+					highlightDashButton()
+				case .useTool, .switchTool:
+					break
+				}
 				continue
 			}
 			if let c = control, c.begin(t, at: p) { touchOwners[ObjectIdentifier(t)] = c }
