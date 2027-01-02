@@ -2,7 +2,7 @@
 // Web 版のスマホの形（「持ち物｜地図」のタブ）を横持ちに合わせて並べ直した：
 //   ・高さが足りないので、タブと「戻る」は左の端に縦に並べ、中身に高さをぜんぶ使う
 //   ・持ち物＝道具（タップで持ち替えて閉じる＝Web 版と同じ）・体力・ルピー・装備・疾風の靴・操作の案の切り替え
-//   ・地図＝その層の地図を拾うまでは押せない
+//   ・地図＝その層の地図を拾うまでは押せない。見取り図の右に目的地の一覧（段18-2・タップか ↑↓ で選ぶ・長ければなぞって送る）
 // 並べ方と当たりの計算（PauseLayout）は描画から切り離す（XCTest で確かめられるように）。
 
 import SpriteKit
@@ -11,6 +11,8 @@ enum PauseTab: String { case items, map }
 
 struct PauseLayout: Equatable {
 	enum Hit: Equatable { case tab(PauseTab), close, tool(Int), controlStyle, nothing }
+	/// 目的地の一覧の1行の高さ（指で押せる大きさ）
+	static let markRow: CGFloat = 44
 
 	static let slot = CGSize(width: 76, height: 72)
 	static let gap: CGFloat = 6, pad: CGFloat = 12, side: CGFloat = 96, buttonHeight: CGFloat = 48
@@ -61,6 +63,14 @@ struct PauseLayout: Equatable {
 		return controlStyle.contains(p) ? .controlStyle : .nothing
 	}
 
+	/// 目的地の一覧を置く枠（地図の右の、題と説明の下）。chartRight＝地図の右の端
+	func markList(chartRight: CGFloat) -> CGRect {
+		let x = chartRight + 16
+		return CGRect(x: x, y: content.minY, width: content.maxX - x, height: content.height - 54)
+	}
+
+	var markRows: Int { Int((content.height - 54) / Self.markRow) }
+
 	/// 地図の1点の大きさ。高さと、右に説明を置く幅に収まるいちばん大きい所（画面の画素にそろえる＝点の幅がばらつかない）
 	func chartScale(_ width: Int, _ height: Int, screenScale: CGFloat) -> CGFloat {
 		let fit = min((content.width - 150) / CGFloat(width), (content.height - 4) / CGFloat(height), 3)
@@ -85,12 +95,28 @@ struct PauseModel {
 	var controlStyle = ""
 	/// 今の層の地図（持っていなければ nil＝タブを押せない）
 	var chart: ChartImage?
+	/// 目的地の一覧（見取り図だけ）。先頭は「（選択なし）」＝id が空
+	var marks: [Row] = []
+	var selectedMark = ""
+	/// 一覧の先頭に出す行
+	var markTop = 0
+	/// 選んでいる目的地の画面を囲む枠（地図の点の座標）
+	var markFrame: ChartImage.Frame?
+
+	struct Row {
+		let id: String, label: String
+		var color: String?
+		var guide: MarkGuide?
+	}
 }
 
 final class PauseNode: SKNode {
 	let layout: PauseLayout
 	let tab: PauseTab
 	private unowned let atlas: SpriteAtlas
+	/// 目的地の一覧の枠と、いま出ている行（指の当たりを見る）
+	private(set) var markArea: CGRect?
+	private(set) var markHits: [(id: String, rect: CGRect)] = []
 
 	init(_ m: PauseModel, tab: PauseTab, layout: PauseLayout, atlas: SpriteAtlas, size: CGSize, screenScale: CGFloat) {
 		self.layout = layout
@@ -105,7 +131,7 @@ final class PauseNode: SKNode {
 		addButton(layout.tabs[.items]!, "持ち物", on: self.tab == .items)
 		addButton(layout.tabs[.map]!, "地図", on: self.tab == .map, enabled: m.chart != nil)
 		addButton(layout.close, "✕ 戻る", on: false)
-		if self.tab == .map, let chart = m.chart { showChart(chart, screenScale) } else { showItems(m) }
+		if self.tab == .map, let chart = m.chart { showChart(chart, m, screenScale) } else { showItems(m) }
 	}
 
 	required init?(coder: NSCoder) { fatalError() }
@@ -148,7 +174,7 @@ final class PauseNode: SKNode {
 
 	// MARK: 地図
 
-	private func showChart(_ chart: ChartImage, _ screenScale: CGFloat) {
+	private func showChart(_ chart: ChartImage, _ m: PauseModel, _ screenScale: CGFloat) {
 		let c = layout.content, p = chart.pixels
 		let scale = layout.chartScale(p.width, p.height, screenScale: screenScale)
 		let w = CGFloat(p.width) * scale, h = CGFloat(p.height) * scale
@@ -173,6 +199,47 @@ final class PauseNode: SKNode {
 		if chart.showsBoss {
 			addIcon("compass", "compass", 32, CGPoint(x: x + 8, y: c.maxY - 66))
 			addText("！＝ボスの部屋", 12, "#e0a0a0", CGPoint(x: x + 24, y: c.maxY - 66))
+		}
+		guard chart.here != nil else { return }
+		if let f = m.markFrame {
+			let frame = CGRect(x: r.minX + CGFloat(f.x) * scale, y: r.maxY - CGFloat(f.y + f.h) * scale, width: CGFloat(f.w) * scale, height: CGFloat(f.h) * scale)
+			let box = addBox(frame, fill: .clear, stroke: .css("#ffe060"), width: 2, z: 5, corner: 0)
+			box.run(.repeatForever(.sequence([.wait(forDuration: 0.3), .fadeAlpha(to: 0, duration: 0), .wait(forDuration: 0.3), .fadeAlpha(to: 1, duration: 0)])))
+		}
+		showMarks(m, in: layout.markList(chartRight: r.maxX))
+	}
+
+	// MARK: 目的地の一覧
+
+	private func showMarks(_ m: PauseModel, in area: CGRect) {
+		guard !m.marks.isEmpty else {
+			for (i, line) in ["目的地はまだ無い。", "人や看板の話を聞くと", "ここに記される。"].enumerated() {
+				addText(line, 12, "#4a6a8a", CGPoint(x: area.minX, y: area.maxY - 12 - CGFloat(i) * 18))
+			}
+			return
+		}
+		markArea = area
+		let h = PauseLayout.markRow
+		for (i, row) in m.marks.dropFirst(m.markTop).prefix(layout.markRows).enumerated() {
+			let r = CGRect(x: area.minX, y: area.maxY - CGFloat(i + 1) * h, width: area.width, height: h)
+			markHits.append((row.id, r))
+			let on = row.id == m.selectedMark
+			addBox(r.insetBy(dx: 0, dy: 2), fill: SKColor(white: 1, alpha: on ? 0.18 : 0.05), stroke: on ? .css("#ffd24a") : SKColor(white: 1, alpha: 0.15), width: on ? 2 : 1, z: 2, corner: 6)
+			if let color = row.color {
+				addBox(CGRect(x: r.minX + 8, y: r.midY - 4, width: 8, height: 8), fill: .css(color), stroke: .css("#0a1418"), width: 1, z: 3, corner: 0)
+			}
+			addText(row.label, 13, "#d0e8d0", CGPoint(x: r.minX + 22, y: r.midY))
+			if let g = row.guide {
+				let a = MarkArrow.label(g)
+				a.position = CGPoint(x: r.maxX - 16, y: r.midY)
+				a.zPosition = 4
+				addChild(a)
+			}
+		}
+		// 上や下にまだあるときの目じるし（指でなぞると送れる）
+		if m.markTop > 0 { addText("▲", 10, "#8ab08a", CGPoint(x: area.midX, y: area.maxY + 7), align: .center) }
+		if m.markTop + layout.markRows < m.marks.count {
+			addText("▼", 10, "#8ab08a", CGPoint(x: area.midX, y: area.maxY - CGFloat(layout.markRows) * h - 7), align: .center)
 		}
 	}
 

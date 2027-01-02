@@ -41,7 +41,7 @@ import { ENEMY_META, PROJECTILE_SPRITE } from '../shared/enemies.js';
 import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { variantOptions, readEntryVariants } from '../shared/dialog-variants.js';
-import { normalizeDialogMarks, markId } from '../shared/marks.js';
+import { normalizeDialogMarks, MARK_KINDS, MARK_DIST_BANDS, FIELD_MAP_MARK } from '../shared/marks.js';
 import { buildExitRegistry, resolveExit, layerEntranceStages } from '../shared/exits.js';
 import { UI_ICON, iconInk, rewardIconKey, tierIconSpec } from '../shared/ui-icons.js';
 import {
@@ -208,9 +208,9 @@ function collectIcons(lines) {
 	}
 	return lines;
 }
-// 教える目的地の id。行き先の画面が無い印は、読んでも記されない＝印が消えなくなる∴落とす（ui.js unreadMarkKindAt と同じ）
-const markIds = (mark, layerKey) => normalizeDialogMarks(mark, layerKey)
-	.filter((m) => map.layers[m.layer]?.stages?.[m.stage]).map((m) => markId(m.layer, m.stage));
+// 教える目的地。行き先の画面が無い印は、読んでも記されない＝印が消えなくなる∴落とす（ui.js unreadMarkKindAt と同じ）
+const marksOf = (mark, layerKey) => normalizeDialogMarks(mark, layerKey)
+	.filter((m) => map.layers[m.layer]?.stages?.[m.stage]);
 const talks = {};
 for (const [layerKey, layer] of Object.entries(map.layers)) {
 	for (const [stageKey, st] of Object.entries(layer.stages ?? {})) {
@@ -230,10 +230,10 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 				kind: isSign ? 'sign' : 'npc',
 				name: e.name ?? '',
 				lines: collectIcons(e.lines ?? ['…']),
-				marks: markIds(e.mark, layerKey),
+				marks: marksOf(e.mark, layerKey),
 				intro: isSign ? [] : collectIcons(e.introLines ?? []),
 				variants: readEntryVariants(e, talkOptions)
-					.map((v) => ({ key: v.key, lines: collectIcons(v.lines), marks: v.mark ? markIds(v.mark, layerKey) : null })),
+					.map((v) => ({ key: v.key, lines: collectIcons(v.lines), marks: v.mark ? marksOf(v.mark, layerKey) : null })),
 				showWhen: isSign ? [] : asKeys(e.showWhen),
 				hideWhen: isSign ? [] : asKeys(e.hideWhen),
 			};
@@ -276,7 +276,13 @@ const write = (file, obj) => {
 console.log(`出力先: ${OUT_DIR}`);
 console.log(write('map.json', map));
 console.log(write('cells.json', { version: 1, looks, stages }));
-console.log(write('talks.json', { version: 1, icons: talkIcons, stages: talks }));
+console.log(write('talks.json', {
+	version: 1, icons: talkIcons, stages: talks,
+	// 目的地の印（段18-2）：種類の色・距離の段（上限 null＝無限）・地図を拾ったら立つ村の印
+	markColors: Object.fromEntries(Object.entries(MARK_KINDS).map(([k, v]) => [k, v.color])),
+	markBands: MARK_DIST_BANDS.map((b) => ({ band: b.band, max: Number.isFinite(b.max) ? b.max : null })),
+	fieldMapMark: FIELD_MAP_MARK,
+}));
 // ── ④ 歩けるかの決まり ────────────────────────────────────────
 const rules = {
 	version: 1,

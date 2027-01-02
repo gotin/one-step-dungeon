@@ -111,6 +111,12 @@ final class GameScene: SKScene {
 	private var pauseNode: PauseNode?
 	/// 最後に開いたタブ（覚えておく）
 	private var pauseTab = PauseTab(rawValue: UserDefaults.standard.string(forKey: "pauseTab") ?? "") ?? .items
+
+	// MARK: 段18-2 目的地の印（覚えた印は story.marks）
+	private var markGuideNode: MarkGuideNode?
+	private var markScroll = MarkScroll()
+	/// 一覧をなぞっている指：押した所・そのときの先頭の行・動いたか
+	private var markDrag: (touch: ObjectIdentifier, y: CGFloat, top: Int, moved: Bool)?
 	private var shieldNode: ShieldNode?
 	private let blockHaptic = UIImpactFeedbackGenerator(style: .rigid)
 
@@ -230,6 +236,8 @@ final class GameScene: SKScene {
 	///   -charts YES             … 全部の層の地図とコンパスを持って始める
 	///   -visited 数             … 今の層の画面を、左上から数えてその数だけ行ったことにする
 	///   -autoPause 秒           … その間隔でポーズ画面を開け閉めする
+	///   -marks YES              … 人と看板が教える目的地をぜんぶ覚えて始める
+	///   -markSelect 層:列,行    … 覚えた目的地のうち、それを選んで始める
 	///   -autoTool 秒            … その間隔で道具を使う
 	///   -orientation left/right … 島が画面のその側に来る向きにする
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
@@ -272,6 +280,12 @@ final class GameScene: SKScene {
 			view?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
 		}
 		if let s = d.string(forKey: "shield").flatMap(Int.init), combat?.shields.indices.contains(s) == true { _ = gear.equipShield(s) }
+		if d.bool(forKey: "marks") {
+			if let m = talkFile?.fieldMapMark { story.marks.grant(m) }
+			let taught = talkFile?.stages.sorted { $0.key < $1.key }.flatMap { $0.value.sorted { $0.key < $1.key }.flatMap { $0.value.marks } } ?? []
+			story.marks.commit(taught)
+		}
+		if let id = d.string(forKey: "markSelect") { story.marks.select(id) }
 	}
 	#endif
 
@@ -364,6 +378,8 @@ final class GameScene: SKScene {
 		addChild(wallet)
 		wallet.show(rupees)
 		walletNode = wallet
+		markGuideNode = nil
+		updateMarkGuide()
 		updateHearts()
 
 		if conversation != nil { showDialog() }
@@ -558,6 +574,9 @@ final class GameScene: SKScene {
 			pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
 			board?.removeObj(r: item.r, c: item.c)
 			charts.add(item.kind, layer: layerName)
+			// field の地図を拾うと、村の印が立つ（Web 版 pickDungeonItem）
+			if item.kind == .map, layerName == "field", let m = talkFile?.fieldMapMark { story.marks.grant(m) }
+			updateMarkGuide()
 			pickHaptic.notificationOccurred(.success)
 			switch item.kind {
 			case .map: messageBar?.show(layerName == "field" ? "ルミア地方の地図を手に入れた！" : "ダンジョンの地図を手に入れた！", icons: [("dmap", "dmap")])
@@ -757,10 +776,11 @@ final class GameScene: SKScene {
 	private func openPause() {
 		guard canUseTools else { return }
 		talkHaptic.selectionChanged()
-		showPause()
+		showPause(followMark: true)
 	}
 
-	private func showPause() {
+	/// followMark＝一覧を、選んでいる目的地の行が見える所へ送る
+	private func showPause(followMark: Bool = false) {
 		pauseNode?.removeFromParent()
 		guard let atlas, let combat else { return }
 		var m = PauseModel()
@@ -779,9 +799,31 @@ final class GameScene: SKScene {
 		if charts.maps.contains(layerName), let chartsFile, let stage = walker?.stage {
 			let here = visited.filter { $0.hasPrefix(layerName + "/") }.map { String($0.dropFirst(layerName.count + 1)) }
 			m.chart = ChartImage(chartsFile, layer: layerName, stage: stageKey, rows: stage.rows, cols: stage.cols,
-								 visited: Set(here), compass: charts.compasses.contains(layerName))
+								 visited: Set(here), compass: charts.compasses.contains(layerName),
+								 dots: story.marks.list(layer: layerName).map { ($0.stage, talkFile?.markColors[$0.kind] ?? "#ffffff") })
 		}
-		let n = PauseNode(m, tab: pauseTab, layout: PauseLayout(size: size, inset: island.inset, toolCount: m.tools.count),
+		let layout = PauseLayout(size: size, inset: island.inset, toolCount: m.tools.count)
+		if let chart = m.chart, let here = chart.here {
+			let list = story.marks.list(layer: layerName)
+			if !list.isEmpty {
+				m.marks = [.init(id: "", label: "（選択なし）")] + list.map {
+					.init(id: $0.id, label: $0.label, color: talkFile?.markColors[$0.kind],
+						  guide: MarkGuide(from: stageKey, to: $0.stage, bands: talkFile?.markBands ?? []))
+				}
+				m.selectedMark = m.marks.contains { $0.id == story.marks.selected } ? story.marks.selected : ""
+				if followMark, let i = m.marks.firstIndex(where: { $0.id == m.selectedMark }) {
+					markScroll.show(i, count: m.marks.count, visible: layout.markRows)
+				}
+				markScroll.move(0, count: m.marks.count, visible: layout.markRows)
+				m.markTop = markScroll.top
+				// 選んだ画面の枠＝今いる画面の枠を、画面の差だけずらす
+				if let s = list.first(where: { $0.id == m.selectedMark }) {
+					let a = s.stage.split(separator: ",").compactMap { Int($0) }, b = stageKey.split(separator: ",").compactMap { Int($0) }
+					m.markFrame = .init(x: here.x + (a[0] - b[0]) * here.w, y: here.y + (a[1] - b[1]) * here.h, w: here.w, h: here.h)
+				}
+			}
+		}
+		let n = PauseNode(m, tab: pauseTab, layout: layout,
 						  atlas: atlas, size: size, screenScale: view?.traitCollection.displayScale ?? 3)
 		addChild(n)
 		pauseNode = n
@@ -790,6 +832,7 @@ final class GameScene: SKScene {
 	private func closePause() {
 		pauseNode?.removeFromParent()
 		pauseNode = nil
+		markDrag = nil
 		talkHaptic.selectionChanged()
 	}
 
@@ -798,7 +841,27 @@ final class GameScene: SKScene {
 		pauseTab = tab
 		UserDefaults.standard.set(tab.rawValue, forKey: "pauseTab")
 		talkHaptic.selectionChanged()
-		showPause()
+		showPause(followMark: true)
+	}
+
+	private func selectMark(_ id: String) {
+		story.marks.select(id)
+		talkHaptic.selectionChanged()
+		updateMarkGuide()
+		showPause(followMark: true)
+	}
+
+	/// 遊ぶ画面の矢印を作り直す（選んだ印が今の層にあり、その層の地図を持っているときだけ）
+	private func updateMarkGuide() {
+		markGuideNode?.removeFromParent()
+		markGuideNode = nil
+		guard let place, let talkFile, let mark = story.marks.selectedMark, mark.layer == layerName,
+			  charts.maps.contains(layerName), let g = MarkGuide(from: stageKey, to: mark.stage, bands: talkFile.markBands) else { return }
+		let n = MarkGuideNode(mark, guide: g, color: talkFile.markColors[mark.kind] ?? "#ffffff", size: place.markGuide.size)
+		n.position = CGPoint(x: place.markGuide.midX, y: place.markGuide.midY)
+		n.zPosition = 200
+		addChild(n)
+		markGuideNode = n
 	}
 
 	private func touchPause(_ n: PauseNode, at p: CGPoint) {
@@ -819,7 +882,7 @@ final class GameScene: SKScene {
 		}
 	}
 
-	/// ポーズ画面を開いている間のキー（上下は、目的地の印を移す段のために空けておく）
+	/// ポーズ画面を開いている間のキー（←→＝道具・↑↓＝目的地。Web 版と同じ）
 	private func keyInPause(_ press: KeyState.Press) {
 		switch press {
 		case .cancel, .confirm:
@@ -833,6 +896,12 @@ final class GameScene: SKScene {
 			talkHaptic.selectionChanged()
 			updateToolButtons()
 			showPause()
+		case let .dir(d) where d == .up || d == .down:
+			// 一覧が出ていないとき（持ち物のタブ・ダンジョンの地図）は動かさない
+			guard pauseNode?.markArea != nil, story.marks.step(d == .down ? 1 : -1, layer: layerName) else { return }
+			talkHaptic.selectionChanged()
+			updateMarkGuide()
+			showPause(followMark: true)
 		default:
 			break
 		}
@@ -939,6 +1008,7 @@ final class GameScene: SKScene {
 			}
 			self.enterField()
 			self.buildBoard()
+			self.updateMarkGuide()
 			self.isTransitioning = false
 			arrived?()
 		}
@@ -1140,8 +1210,14 @@ final class GameScene: SKScene {
 		conversation = nil
 		dialogNode?.removeFromParent()
 		dialogNode = nil
-		story.knownMarks.formUnion(c.marks)
+		let added = story.marks.commit(c.marks)
 		updateUnreadMarks()
+		updateMarkGuide()
+		// 地図が無いときは黙る（記録は残る＝後で地図を拾えば出る）
+		if let last = added.last, charts.maps.contains(layerName) {
+			messageBar?.show(added.count == 1 ? "地図に「\(last.label)」を記した！ 目的地に した" : "地図に \(added.count) か所を記した！ 目的地は「\(last.label)」",
+							 icons: [("dmap", "dmap")], seconds: 2.6)
+		}
 	}
 
 	private func updateUnreadMarks() {
@@ -1253,7 +1329,12 @@ final class GameScene: SKScene {
 			// 会話中は画面のどこを押しても次へ（1度に複数の指が来ても1ページだけ）
 			if conversation != nil { advanceDialog(); return }
 			if let picker { touchPicker(picker, at: p); return }
-			if let pauseNode { touchPause(pauseNode, at: p); return }
+			if let pauseNode {
+				// 目的地の一覧は、なぞると送る・離すと選ぶ
+				if pauseNode.markArea?.contains(p) == true { markDrag = (ObjectIdentifier(t), p.y, markScroll.top, false) }
+				else { touchPause(pauseNode, at: p) }
+				return
+			}
 			if let button = place?.button(at: p, among: shownButtons) {
 				switch button {
 				case .sword:
@@ -1279,11 +1360,35 @@ final class GameScene: SKScene {
 	}
 
 	override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
-		for t in touches { touchOwners[ObjectIdentifier(t)]?.move(t, to: t.location(in: self)) }
+		for t in touches {
+			let p = t.location(in: self)
+			if markDrag?.touch == ObjectIdentifier(t) { dragMarks(to: p) }
+			touchOwners[ObjectIdentifier(t)]?.move(t, to: p)
+		}
+	}
+
+	/// 指を上へ動かすと下の行が出る（中身が指について動く）
+	private func dragMarks(to p: CGPoint) {
+		guard var d = markDrag, let n = pauseNode else { return markDrag = nil }
+		let dy = p.y - d.y
+		if abs(dy) > 10 { d.moved = true }
+		markDrag = d
+		guard d.moved else { return }
+		var s = markScroll
+		let count = story.marks.list(layer: layerName).count + 1
+		s.move(d.top + Int((dy / PauseLayout.markRow).rounded()) - s.top, count: count, visible: n.layout.markRows)
+		guard s != markScroll else { return }
+		markScroll = s
+		showPause()
 	}
 
 	override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
 		for t in touches {
+			if let d = markDrag, d.touch == ObjectIdentifier(t) {
+				markDrag = nil
+				let p = t.location(in: self)
+				if !d.moved, let hit = pauseNode?.markHits.first(where: { $0.rect.contains(p) }) { selectMark(hit.id) }
+			}
 			touchOwners.removeValue(forKey: ObjectIdentifier(t))?.end(t)
 			if swordTouches.remove(ObjectIdentifier(t)) != nil { highlightSwordButton() }
 			if dashTouches.remove(ObjectIdentifier(t)) != nil { highlightDashButton() }
@@ -1291,6 +1396,7 @@ final class GameScene: SKScene {
 	}
 
 	override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+		markDrag = nil
 		touchesEnded(touches, with: event)
 	}
 
