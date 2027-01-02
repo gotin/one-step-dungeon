@@ -7,6 +7,7 @@
 // 宝箱に乗ると開く。敵を全滅させると現れる宝箱・入口もある（段16・Chests.swift）。
 // 鍵を拾い、鍵扉へ押して進むと開く（段19・KeyRing.swift）。
 // レバーと色スイッチは剣で叩き、床ボタンは踏む。つながった門が開く（段21・Switches.swift）。
+// 石へ向かって歩くと押せる。床ボタンは石でも押される（段22・Stones.swift）。
 // 進み具合は端末の中へ自動で書く。記録があれば「続きから／はじめから」を出す（段20・SaveData.swift）。
 // 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
@@ -114,6 +115,12 @@ final class GameScene: SKScene {
 	private var switches = SwitchLog()
 	/// 最後に描いたときに踏んでいた床ボタン
 	private var shownPressed: Set<String> = []
+
+	// MARK: 段22 押す石
+	private var stones = StoneLog()
+	private var lastPushAt: TimeInterval = -.infinity
+	/// 石を押して歩く絵が終わる時刻
+	private var pushWalkUntil: TimeInterval = -.infinity
 
 	// MARK: 段17 道具
 	private var tools = HeldTools()
@@ -243,6 +250,7 @@ final class GameScene: SKScene {
 		s.appeared = appeared
 		s.defeats = defeats
 		s.switches = switches
+		s.stones = stones
 		return s
 	}
 
@@ -268,6 +276,7 @@ final class GameScene: SKScene {
 		appeared = s.appeared
 		defeats = s.defeats
 		switches = s.switches
+		stones = s.stones
 		// 入口の上で書いた記録から始めて、最初の1歩で入り直さない
 		entersClosedUntil = gameMs + (enters?.cooldownMs ?? 0)
 	}
@@ -583,6 +592,10 @@ final class GameScene: SKScene {
 		swordSprite = nil
 		fistSprite = nil
 		b.setAnimFrame(animFrame)
+		for (origin, at) in stones.positions(in: stageId) {
+			let p = at.split(separator: ",").compactMap { Int($0) }
+			b.moveStone(origin, r: p[0], c: p[1])
+		}
 		showSwitches()
 		placeHero(animated: false)
 		enemyNodes = [:]
@@ -619,13 +632,13 @@ final class GameScene: SKScene {
 		shieldNode?.show(walker.dir, posing: posing, palette: combat.shields[gear.shieldTier].pal, atlas: atlas, cell: board.cell)
 	}
 
-	private func placeHero(animated: Bool) {
+	private func placeHero(animated: Bool, seconds: TimeInterval? = nil) {
 		guard let hero, let board, let walker else { return }
 		updateHeroTexture()
 		let p = board.center(r: CGFloat(walker.row), c: CGFloat(walker.col))
 		hero.removeAction(forKey: "walk")
 		if animated {
-			hero.run(.move(to: p, duration: stepSeconds), withKey: "walk")
+			hero.run(.move(to: p, duration: seconds ?? stepSeconds), withKey: "walk")
 		} else {
 			hero.position = p
 		}
@@ -685,15 +698,60 @@ final class GameScene: SKScene {
 		guard currentTime - lastStepAt >= stepSeconds else { return }
 		lastStepAt = currentTime
 		keyboard?.useTap()
+		switch pushStone(&w, d) {
+		case .pushed:
+			return afterStep()
+		case .stuck:
+			walker = w
+			return updateHeroTexture()
+		case .noStone:
+			break
+		}
 		openDoorAhead(&w, d)
 		let moved = w.step(d, enemies: field?.positions ?? [])
 		walker = w
-		placeHero(animated: moved)
-		if moved {
-			if pressedButtons != shownPressed { refreshSwitches() }
-			if !pickUpFloorItem(), !openChest() { pickUpDrop() }
-			checkStageTransition()
-		}
+		// 石を押して歩く絵の途中で壁に当たっても、絵を飛ばさない
+		if moved || currentTime >= pushWalkUntil { placeHero(animated: moved) } else { updateHeroTexture() }
+		if moved { afterStep() }
+	}
+
+	/// 1歩進んだ後＝着いたセルの物と、画面の端・入口を見る
+	private func afterStep() {
+		if pressedButtons != shownPressed { refreshSwitches() }
+		if !pickUpFloorItem(), !openChest() { pickUpDrop() }
+		checkStageTransition()
+	}
+
+	// MARK: - 押す石
+
+	/// 行く手の石を押す。押せたら、石と勇者が一緒に1マス動く
+	private func pushStone(_ w: inout Walker, _ d: Dir) -> StoneLog.Outcome {
+		guard let rules else { return .noStone }
+		let wait = Double(rules.stones.pushMs) / 1000
+		let out = stones.push(&w, d, in: stageId, rules, ready: now - lastPushAt >= wait)
+		guard case let .pushed(p) = out else { return out }
+		walker = w
+		lastPushAt = now
+		// 勇者は次に押せるより少し早く着く。滑る石は2マス目から1マス 0.09 秒（Web 版と同じ）
+		let walk = wait - 0.06
+		pushWalkUntil = now + walk
+		placeHero(animated: true, seconds: walk)
+		slideStone(p, seconds: walk + Double(p.cells - 1) * 0.09)
+		blockHaptic.impactOccurred()
+		return out
+	}
+
+	private func slideStone(_ p: StoneLog.Push, seconds: TimeInterval) {
+		let to = p.to.split(separator: ",").compactMap { Int($0) }
+		board?.moveStone(p.stone, r: to[0], c: to[1], seconds: seconds, slides: p.cells > 1)
+		updateWalkable()
+		showStoneMarks()
+	}
+
+	private func showStoneMarks() {
+		guard let walker, let rules else { return }
+		let held = stones.holding(in: stageId, walker.stage, rules.switches), locked = stones.isLocked(stageId)
+		for (origin, at) in stones.positions(in: stageId) { board?.markStone(origin, locked ? .locked : held.contains(at) ? .onButton : .none) }
 	}
 
 	// MARK: - 鍵扉
@@ -720,10 +778,10 @@ final class GameScene: SKScene {
 
 	// MARK: - スイッチと門
 
-	/// いま踏んでいる床ボタン
+	/// いま入の床ボタン（勇者が踏んでいる・石が載っている）
 	private var pressedButtons: Set<String> {
 		guard let walker, let rules else { return [] }
-		return SwitchLog.pressed(by: walker, rules.switches)
+		return SwitchLog.pressed(by: walker, rules.switches).union(stones.holding(in: stageId, walker.stage, rules.switches))
 	}
 
 	private var openGates: Set<String> {
@@ -736,6 +794,7 @@ final class GameScene: SKScene {
 		guard let walker, let rules, let board else { return }
 		let t = rules.switches, open = openGates
 		shownPressed = pressedButtons
+		showStoneMarks()
 		let lit = switches.lit(in: stageId, walker.stage, t, pressed: shownPressed)
 		let looks = [t.button: ("button", "button"), t.lever: ("lever", "lever"), t.red: ("switchRed", "switchRed"), t.blue: ("switchBlu", "switchBlu")]
 		let gates: Set<String> = [t.gate, t.tide, t.gateRed, t.gateBlue]
@@ -752,12 +811,16 @@ final class GameScene: SKScene {
 		updateWalkable()
 		showSwitches()
 		dropHaptic.impactOccurred()
-		reveal(chests?.appearing(in: stageId, on: switches.on(in: stageId, pressed: pressedButtons), appeared: appeared[stageId] ?? []) ?? [])
+		guard let chests, let walker, let rules else { return }
+		let pressed = pressedButtons, t = rules.switches, seen = appeared[stageId] ?? []
+		reveal(chests.appearing(in: stageId, on: switches.on(in: stageId, pressed: pressed), appeared: seen)
+			+ chests.appearing(in: stageId, buttons: SwitchLog.cells(of: t.button, in: walker.stage), pressed: pressed,
+							   held: stones.holding(in: stageId, walker.stage, t), appeared: seen))
 	}
 
 	/// 目の前のスイッチを剣で叩く。叩く物が無ければ false
 	private func hitSwitch(_ w: Walker, _ rules: WalkRules) -> Bool {
-		switch switches.hit(by: w, in: stageId, rules.switches) {
+		switch switches.hit(by: w, in: stageId, rules.switches, stones: stones.occupied(in: stageId)) {
 		case .nothing:
 			return false
 		case .denied:
@@ -1210,11 +1273,14 @@ final class GameScene: SKScene {
 
 	private func checkStageTransition() {
 		guard let map, let rules, let w = walker, let layer = map.layers[layerName] else { return }
-		let travel = StageTravel(layer: layer, rules: rules) { [layerName, cutBushes, keyRing, switches] key in
+		let travel = StageTravel(layer: layer, rules: rules, stones: { [layerName, stones] key in
 			let id = "\(layerName)/\(key)"
-			let gates = layer.stages[key].map { switches.openGates(in: id, $0, rules.switches) } ?? []
-			return (cutBushes[id] ?? []).union(keyRing.opened(in: id)).union(gates)
-		}
+			return stones.isLocked(id) ? stones.occupied(in: id) : []
+		}, open: { [layerName, cutBushes, keyRing, switches, stones] key in
+			let id = "\(layerName)/\(key)"
+			let gates = layer.stages[key].map { switches.openGates(in: id, $0, rules.switches, pressed: stones.holding(in: id, $0, rules.switches)) } ?? []
+			return (cutBushes[id] ?? []).union(keyRing.opened(in: id)).union(gates).union(stones.vacated(in: id))
+		})
 		switch travel.resolve(stageKey: stageKey, walker: w) {
 		case nil:
 			enterIfOnEntrance(w)
@@ -1245,8 +1311,10 @@ final class GameScene: SKScene {
 			guard let self else { return }
 			// 切った茂みが戻る部屋（Web 版 regrowBushes）は、出たら戻す
 			if self.walker?.stage.regrowBushes == true { self.cutBushes[self.stageId] = nil }
+			if let stage = self.walker?.stage { self.stones.left(self.stageId, stage) }
 			self.layerName = nextLayer
 			self.stageKey = next
+			self.stones.arrived(x2: x2, y2: y2, in: self.stageId)
 			self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: dir)
 			self.updateWalkable()
 			if let combat = self.combat {
@@ -1283,7 +1351,17 @@ final class GameScene: SKScene {
 		let shield = gear.guarding(walker.dir, posing: swordClock.posing(at: now))
 		/// 体当たりを当てた敵＝当たりの知らせ（hitHero）は、予告が明けた知らせのすぐ後に来る
 		var slammer: String?
-		for event in field?.tick(now: gameMs, hero: walker) ?? [] {
+		var pushes: [StoneLog.Push] = []
+		let events = field?.tick(now: gameMs, hero: walker) { [self] from, d, others in
+			guard let rules, var w = self.walker, let p = stones.enemyPush(from: from, d, others: others, hero: &w, in: stageId, rules) else { return nil }
+			pushes.append(p)
+			self.walker = w
+			updateWalkable()
+			return self.walker
+		} ?? []
+		for p in pushes { slideStone(p, seconds: tick * 2) }
+		if !pushes.isEmpty, pressedButtons != shownPressed { refreshSwitches() }
+		for event in events {
 			switch event {
 			case let .moved(id):
 				if let board, let e = field?.enemies.first(where: { $0.id == id }) {
@@ -1407,12 +1485,13 @@ final class GameScene: SKScene {
 	}
 
 	/// 歩けるようになったセル＝上の openCells と、開いた扉・門（また閉じる・絵が残る＝描かない物には入れない）
-	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)).union(openGates) }
+	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)).union(openGates).union(stones.vacated(in: stageId)) }
 
 	/// 歩けるセルを勇者に渡し直す。先に作ってから渡す＝walkableCells も walker を読む∴1つの文で書くと排他違反で落ちる
 	private func updateWalkable() {
-		let cells = walkableCells
+		let cells = walkableCells, blocked = stones.occupied(in: stageId)
 		walker?.cleared = cells
+		walker?.stones = blocked
 	}
 
 	private var talkTarget: Talk? {

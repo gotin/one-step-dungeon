@@ -7,7 +7,7 @@
 //   ・盾は押さなくても効く＝飛んでくる物を正面で受けると防ぐ。剣を構えている間は効かない。体当たりは防げない
 // 中身は chests.json（書き出し）から読む。iPhone 版にまだ無い道具の宝箱（ready = false）は開けずに残す
 // ＝道具を移した段で、書き出しの側を直せば開くようになる。
-// まだ移していない物：打ち返す盾（鉄・ミラー）・残りの条件（笛・灯す・石など）・音。
+// まだ移していない物：打ち返す盾（鉄・ミラー）・残りの条件（笛・灯すなど）・音。
 
 import Foundation
 
@@ -34,6 +34,9 @@ struct ChestsFile: Decodable {
 	let killAll: [String: [String]]
 	/// スイッチが入ると現れる物のセル → そのスイッチのセル（段21）
 	var switchOn: [String: [String: String]] = [:]
+	/// 全部の床ボタンが入ると現れる物・全部の床ボタンに石が載ると現れる物（勇者が踏んだ分は数えない）のセル（段22）
+	var allSwitchesOn: [String: [String]] = [:]
+	var stonesPlaced: [String: [String]] = [:]
 
 	/// 勇者が今いるセルの、まだ開けていない宝箱
 	func chest(under w: Walker, in stageId: String, opened: Set<String>) -> (key: String, chest: Chest)? {
@@ -50,6 +53,14 @@ struct ChestsFile: Decodable {
 	/// 入になっているスイッチを見て、いま新しく現れる物のセル
 	func appearing(in stageId: String, on: Set<String>, appeared: Set<String>) -> [String] {
 		(switchOn[stageId] ?? [:]).filter { on.contains($0.value) && !appeared.contains($0.key) }.keys.sorted()
+	}
+
+	/// 床ボタンを見て、いま新しく現れる物のセル。pressed＝入のボタン・held＝そのうち石が載っている物
+	func appearing(in stageId: String, buttons: [String], pressed: Set<String>, held: Set<String>, appeared: Set<String>) -> [String] {
+		guard !buttons.isEmpty else { return [] }
+		let all = pressed.isSuperset(of: buttons) ? allSwitchesOn[stageId] ?? [] : []
+		let stones = held.isSuperset(of: buttons) ? stonesPlaced[stageId] ?? [] : []
+		return (all + stones).filter { !appeared.contains($0) }
 	}
 }
 

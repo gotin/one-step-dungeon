@@ -52,6 +52,9 @@ final class SaveTests: XCTestCase {
 		s.defeats.record("1,1", in: "f/0,0")
 		let lever = MapFile.Stage(rows: 1, cols: 2, tiles: [[".", "Y"]], bgTiles: nil)
 		_ = s.switches.hit(by: Walker(stage: lever, rules: rules, x2: 0, y2: 0, dir: .right), in: "f/0,0", rules.switches)
+		let stone = MapFile.Stage(rows: 1, cols: 3, tiles: [[".", "*", "S"]], bgTiles: nil)
+		var w = Walker(stage: stone, rules: rules, row: 0, col: 0)
+		_ = s.stones.push(&w, .right, in: "f/2,0", rules)
 		return s
 	}
 
@@ -87,6 +90,7 @@ final class SaveTests: XCTestCase {
 		let v1 = #"{"place":{"layer":"f","stage":"1,0","x2":3,"y2":2,"dir":"left"},"health":{"maxHp":8,"hp":5},"sword":{"tier":1},"gear":{"armorTier":1,"shieldTier":0,"hasBoots":true},"heartPieces":{"count":1},"tools":{"ids":["p","q"],"counts":{"p":1,"q":1},"active":"q"},"keys":{"count":1,"doors":{"f/0,0":["0,2"]}},"charts":{"maps":["f"],"compasses":["d"]},"story":{"keys":["item:shield"],"marks":{"items":[{"layer":"f","stage":"1,0","label":"村","kind":"town"}],"selected":"f:1,0"}},"rupees":42,"visited":["f/0,0"],"cutBushes":{"f/0,0":["1,1"]},"pickedItems":{"f/0,0":["1,2"]},"openedChests":{"f/1,0":["0,0"]},"appeared":{"f/1,0":["0,1"]},"defeats":{"defeated":{"f/0,0":["1,1"]},"lastKillMove":{"f/0,0":1},"stageMoves":1}}"#
 		var want = try full()
 		want.switches = SwitchLog()   // 段21 で足した欄
+		want.stones = StoneLog()   // 段22 で足した欄
 		XCTAssertEqual(try JSONDecoder().decode(SaveData.self, from: Data(v1.utf8)), want)
 		XCTAssertEqual(try JSONDecoder().decode(SaveData.self, from: Data("{}".utf8)), SaveData())
 	}

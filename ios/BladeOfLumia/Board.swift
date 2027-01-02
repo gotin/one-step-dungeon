@@ -159,6 +159,41 @@ final class BoardNode: SKNode {
 		gateFrames[key]?.isHidden = !open
 	}
 
+	enum StoneMark { case none, onButton, locked }
+
+	/// 動かした石（origin＝元のセル）を (r, c) へ。seconds が 0 ならすぐ置く。氷の上を滑る石は終わりでゆるめる
+	func moveStone(_ origin: String, r: Int, c: Int, seconds: TimeInterval = 0, slides: Bool = false) {
+		guard let n = objNodes[origin] else { return }
+		n.zPosition = 50   // 床の物の上・落とし物（80）と敵と勇者の下
+		let to = center(r: CGFloat(r), c: CGFloat(c))
+		n.removeAction(forKey: "push")
+		guard seconds > 0 else { return n.position = to }
+		let move = SKAction.move(to: to, duration: seconds)
+		if slides { move.timingMode = .easeOut }
+		n.run(move, withKey: "push")
+	}
+
+	/// 石の印＝ボタンの上は緑の光・固まったら金の枠（Web 版 render-chars.js addStoneGlow・addStoneLockedMark）
+	func markStone(_ origin: String, _ mark: StoneMark) {
+		guard let n = objNodes[origin] else { return }
+		n.childNode(withName: "mark")?.removeFromParent()
+		guard mark != .none else { return }
+		let side = cell - 2
+		let box = SKShapeNode(rectOf: CGSize(width: side, height: side), cornerRadius: 3)
+		box.name = "mark"
+		box.zPosition = 1
+		box.lineWidth = 2
+		if mark == .locked {
+			box.fillColor = .clear
+			box.strokeColor = SKColor(red: 1, green: 230 / 255, blue: 140 / 255, alpha: 0.8)
+		} else {
+			box.fillColor = SKColor(red: 80 / 255, green: 1, blue: 100 / 255, alpha: 0.38)
+			box.strokeColor = SKColor(red: 60 / 255, green: 1, blue: 80 / 255, alpha: 0.6)
+			box.run(.repeatForever(.sequence([.fadeAlpha(to: 0.6, duration: 0.6), .fadeAlpha(to: 1, duration: 0.6)])))
+		}
+		n.addChild(box)
+	}
+
 	/// 描かずにおいた物の絵を出す（条件がそろって現れた宝箱・入口）
 	func revealObj(r: Int, c: Int) {
 		guard let atlas, let s = skipped.removeValue(forKey: "\(r),\(c)") else { return }

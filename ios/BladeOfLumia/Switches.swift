@@ -7,7 +7,8 @@
 //   ・色スイッチは叩いた色に切り替わり、その色の門が開いて反対の色の門が閉じる
 //   ・叩くと閉じる門に勇者が半分でも重なっていたら、切り替わらない（門の中に埋まらないように）
 //   ・レバーと色は画面ごとに覚える。床ボタンは勇者の位置で決まる∴覚えない
-// まだ移していない物：ボタンや門に載る石と、石だけを数える条件（段22）・矢やブーメランで叩く（段24・25）・
+//   ・床ボタンは石が載っている間も入。閉じる門に石が載っていても、切り替わらない（段22・Stones.swift）
+// まだ移していない物：矢やブーメランで叩く（段24・25）・
 // 笛で色を戻す（段27）・時間で満ち引きする潮（段28）・ボタンを押す敵（段36）・音（段40）。
 
 import Foundation
@@ -29,7 +30,7 @@ struct SwitchLog: Codable, Equatable {
 		/// 叩く物が無い（剣は敵か茂みへ）
 		case nothing
 		case switched
-		/// 閉じる門に勇者が重なっている
+		/// 閉じる門に勇者か石が重なっている
 		case denied
 	}
 
@@ -37,7 +38,7 @@ struct SwitchLog: Codable, Equatable {
 	private var levers: [String: Set<String>] = [:]
 	private var colors: [String: Color] = [:]
 
-	private static func cells(of tile: String, in stage: MapFile.Stage) -> [String] {
+	static func cells(of tile: String, in stage: MapFile.Stage) -> [String] {
 		stage.tiles.enumerated().flatMap { r, row in row.indices.filter { row[$0] == tile }.map { "\(r),\($0)" } }
 	}
 
@@ -80,8 +81,8 @@ struct SwitchLog: Codable, Equatable {
 		return on(in: id, pressed: pressed).union(color)
 	}
 
-	/// 剣で叩く。半マス先のセルを先に見る（半分重なって立つと、1マス先はスイッチを飛び越える）
-	mutating func hit(by w: Walker, in id: String, _ t: SwitchTiles) -> Hit {
+	/// 剣で叩く。stones＝動かした石が今いるセル。半マス先のセルを先に見る（半分重なって立つと、1マス先はスイッチを飛び越える）
+	mutating func hit(by w: Walker, in id: String, _ t: SwitchTiles, stones: Set<String> = []) -> Hit {
 		let d = w.dir.delta, front = Sword.frontCell(w)
 		let near = "\(Sword.tileIndex(w.y2 + d.dy)),\(Sword.tileIndex(w.x2 + d.dx))"
 		guard let key = [near, "\(front.r),\(front.c)"].first(where: { [t.lever, t.red, t.blue].contains(Self.tile(w.stage, $0)) }) else { return .nothing }
@@ -91,9 +92,9 @@ struct SwitchLog: Codable, Equatable {
 		case t.blue: next.colors[id] = .blue
 		default: next.levers[id, default: []].formSymmetricDifference([key])
 		}
-		let pressed = Self.pressed(by: w, t)
+		let pressed = Self.pressed(by: w, t).union(stones.intersection(Self.cells(of: t.button, in: w.stage)))
 		let closing = openGates(in: id, w.stage, t, pressed: pressed).subtracting(next.openGates(in: id, w.stage, t, pressed: pressed))
-		guard Walker.cells(x2: w.x2, y2: w.y2).allSatisfy({ !closing.contains("\($0.r),\($0.c)") }) else { return .denied }
+		guard closing.isDisjoint(with: stones), Walker.cells(x2: w.x2, y2: w.y2).allSatisfy({ !closing.contains("\($0.r),\($0.c)") }) else { return .denied }
 		self = next
 		return .switched
 	}
