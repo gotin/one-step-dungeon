@@ -1,6 +1,6 @@
 // 外付けキーボードでの操作（シミュレータでは Mac のキーボードがこれになる）。画面のキーボードは出ない。
 // キーは Web 版 game/input.js と同じ：
-//   歩く＝矢印・WASD／剣・話す・読む＝スペース・Z／会話の次へ・倒れた後の「もう一度」＝スペース・Z・Enter
+//   歩く＝矢印・WASD／走る＝Shift を押している間／剣・話す・読む＝スペース・Z／会話の次へ・倒れた後の「もう一度」＝スペース・Z・Enter
 // 文字でなくキーの位置で読む（GCKeyboard）＝日本語入力がオンのままでも効く。
 // 短く叩いて1コマのうちに離しても、1歩（半マス）は必ず進む。
 // 2つの向きを同時に押したら、後から押した方へ歩く（離すと、まだ押している方へ戻る）。
@@ -19,6 +19,11 @@ struct KeyState {
 		.spacebar: .action, .keyZ: .action, .returnOrEnter: .confirm, .keypadEnter: .confirm,
 	]
 
+	static let dashKeys: Set<GCKeyCode> = [.leftShift, .rightShift]
+	private var heldDash: Set<GCKeyCode> = []
+	/// 走るキーを押しているか
+	var dashing: Bool { !heldDash.isEmpty }
+
 	/// 押している向きのキー（押した順）
 	private var held: [GCKeyCode] = []
 	/// 押されて、まだ1歩も使っていない向き（1コマのうちに離しても残る）
@@ -32,6 +37,9 @@ struct KeyState {
 	/// キーが押された・離された。1回だけ効くキー（剣・決定）を押したときに、その種類を返す
 	mutating func change(_ key: GCKeyCode, pressed: Bool) -> Press? {
 		held.removeAll { $0 == key }
+		if Self.dashKeys.contains(key) {
+			if pressed { heldDash.insert(key) } else { heldDash.remove(key) }
+		}
 		if pressed, let d = Self.dirs[key] {
 			held.append(key)
 			tapped = d
@@ -41,6 +49,7 @@ struct KeyState {
 
 	mutating func releaseAll() {
 		held = []
+		heldDash = []
 		tapped = nil
 	}
 }
@@ -52,6 +61,7 @@ final class KeyboardControl {
 	private let onPress: (KeyState.Press) -> Void
 
 	var current: Dir? { state.current }
+	var dashing: Bool { state.dashing }
 	func useTap() { state.useTap() }
 
 	init(onPress: @escaping (KeyState.Press) -> Void) {

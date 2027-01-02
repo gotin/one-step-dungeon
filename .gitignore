@@ -7,3 +7,4 @@ outputs/blade-of-lumia/work/playtest-notes.json
 ios/BladeOfLumia/Generated/
 ios/**/xcuserdata/
 ios/.build/
+ios/.build-device/
