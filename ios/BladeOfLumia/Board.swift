@@ -30,6 +30,8 @@ struct CellsFile: Decodable {
 		let objConnect: Connect?
 		let obj: Part?
 		let stateful: Int
+		/// 物の絵で回すコマの並び。無ければ全コマ・1つなら静止（状態で絵が決まる物＝書き出しが決める）
+		let objFrames: [Int]?
 	}
 	struct Stage: Decodable {
 		let rows: Int
@@ -62,14 +64,14 @@ final class BoardNode: SKNode {
 	let rows: Int
 	let cols: Int
 	let cell: CGFloat
-	/// 2 コマの絵（木・人）。コマはシーンの時計（GameScene.animFrame）が setAnimFrame で送る
+	/// 動く絵（木・人）。コマはシーンの時計（GameScene.animFrame）が setAnimFrame で送る
 	/// ＝勇者と同じ1つの時計で回す（Web 版 shared/sprites.js startAnimLoop は盤面も勇者も1つの animFrame）
-	private var animated: [(node: SKSpriteNode, part: CellsFile.Part)] = []
+	private var animated: [(node: SKSpriteNode, part: CellsFile.Part, frames: [Int])] = []
 	private weak var atlas: SpriteAtlas?
 	/// セル（"行,列"）ごとの物の絵（段6：切った茂みを消す）
 	private var objNodes: [String: SKSpriteNode] = [:]
 	/// 始めは描かなかった物の絵（段16：条件がそろうと現れる宝箱・入口）
-	private var skipped: [String: (part: CellsFile.Part, z: CGFloat)] = [:]
+	private var skipped: [String: (part: CellsFile.Part, frames: [Int]?, z: CGFloat)] = [:]
 
 	/// cleared＝切った茂み・拾った床の物・今は居ない人・まだ現れていない物のセル（物の絵を描かない＝Web 版 render-board.js の ss.cutBushes・ss.pickedKeys）
 	init(stage: CellsFile.Stage, looks: [CellsFile.Look], atlas: SpriteAtlas, cell: CGFloat, cleared: Set<String> = []) {
@@ -88,8 +90,8 @@ final class BoardNode: SKNode {
 	/// 動く絵のコマを揃える（0〜11 で回る時計の値＝絵のコマ数で割った余りを描く）
 	func setAnimFrame(_ frame: Int) {
 		guard let atlas else { return }
-		for (node, p) in animated {
-			node.texture = atlas.texture(p.sprite, palette: p.palette, frame: frame, flipX: p.flipX)
+		for (node, p, frames) in animated {
+			node.texture = atlas.texture(p.sprite, palette: p.palette, frame: frames[frame % frames.count], flipX: p.flipX)
 		}
 	}
 
@@ -117,11 +119,12 @@ final class BoardNode: SKNode {
 	/// 描かずにおいた物の絵を出す（全滅で現れた宝箱・入口）
 	func revealObj(r: Int, c: Int) {
 		guard let atlas, let s = skipped.removeValue(forKey: "\(r),\(c)") else { return }
-		objNodes["\(r),\(c)"] = addSprite(s.part, at: center(r: CGFloat(r), c: CGFloat(c)), z: s.z, atlas: atlas)
+		objNodes["\(r),\(c)"] = addSprite(s.part, frames: s.frames, at: center(r: CGFloat(r), c: CGFloat(c)), z: s.z, atlas: atlas)
 	}
 
-	private func addSprite(_ p: CellsFile.Part, at pos: CGPoint, z: CGFloat, atlas: SpriteAtlas) -> SKSpriteNode? {
-		guard let tex = atlas.texture(p.sprite, palette: p.palette, flipX: p.flipX),
+	private func addSprite(_ p: CellsFile.Part, frames: [Int]? = nil, at pos: CGPoint, z: CGFloat, atlas: SpriteAtlas) -> SKSpriteNode? {
+		let frames = frames ?? Array(0..<(atlas.frameCount(p.sprite) ?? 1))
+		guard let tex = atlas.texture(p.sprite, palette: p.palette, frame: frames.first ?? 0, flipX: p.flipX),
 			  let size = atlas.size(p.sprite) else { return nil }
 		let n = SKSpriteNode(texture: tex)
 		// 32 ドット＝1 セル。大きい絵（64・96 ドット）は同じ倍率のままセルの中心に置く
@@ -129,7 +132,7 @@ final class BoardNode: SKNode {
 		n.position = pos
 		n.zPosition = z
 		addChild(n)
-		if (atlas.frameCount(p.sprite) ?? 1) > 1 { animated.append((n, p)) }
+		if frames.count > 1 { animated.append((n, p, frames)) }
 		return n
 	}
 
@@ -144,9 +147,9 @@ final class BoardNode: SKNode {
 			addChild(n)
 		}
 		@discardableResult
-		func sprite(_ p: CellsFile.Part) -> SKSpriteNode? {
+		func sprite(_ p: CellsFile.Part, frames: [Int]? = nil) -> SKSpriteNode? {
 			defer { z += 1 }
-			return addSprite(p, at: pos, z: z, atlas: atlas)
+			return addSprite(p, frames: frames, at: pos, z: z, atlas: atlas)
 		}
 		func connect(_ conn: CellsFile.Connect) {
 			if let fill = conn.fill { rect(fill) }
@@ -157,7 +160,7 @@ final class BoardNode: SKNode {
 		if let gc = look.groundConnect { connect(gc) } else if let g = look.ground { sprite(g) }
 		if let oc = look.objConnect { connect(oc) }
 		if let o = look.obj {
-			if skipObj { skipped["\(r),\(c)"] = (o, z) } else { objNodes["\(r),\(c)"] = sprite(o) }
+			if skipObj { skipped["\(r),\(c)"] = (o, look.objFrames, z) } else { objNodes["\(r),\(c)"] = sprite(o, frames: look.objFrames) }
 		}
 	}
 }

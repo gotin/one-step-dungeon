@@ -90,7 +90,17 @@ function connectParts(conn) {
 	};
 }
 
-function lookOf(d) {
+// 状態で絵が決まる物（game/render-board.js が始めの状態のコマを1枚だけ描く）。色スイッチの
+// 始めの色は無し（どの画面も initActiveColor を持たない）・ボスの口は開いた姿＝どれもコマ 0。
+const STILL_TILES = new Set([TILE.BUTTON, TILE.SWITCH, TILE.SWITCH_RED, TILE.SWITCH_BLUE, TILE.DOORWAY_BOSS]);
+// 回すコマの並び（undefined＝全コマ）。燭台は消灯がコマ 0 で静止・点灯はコマ 1,2 を回す
+function objFramesOf(st, r, c) {
+	const tile = st.tiles[r][c];
+	if (tile === TILE.TORCH) return st.initLitTorches?.includes(`${r},${c}`) ? [1, 2] : [0];
+	return STILL_TILES.has(tile) ? [0] : undefined;
+}
+
+function lookOf(d, objFrames) {
 	const look = {
 		base: d.baseColor,
 		ground: d.ground ? part(d.ground.spr, d.ground.pal) : null,
@@ -100,6 +110,7 @@ function lookOf(d) {
 		obj: d.obj && d.obj.role !== 'entity' ? part(d.obj.spr, d.obj.pal, d.obj.flipX) : null,
 		// 状態で絵が変わる物（宝箱・扉など）は基本形を描き、状態は iPhone 版の分岐が持つ
 		stateful: d.obj?.role === 'stateful' ? 1 : 0,
+		objFrames,
 	};
 	const key = JSON.stringify(look);
 	let i = lookIndex.get(key);
@@ -117,7 +128,7 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 		const grid = [];
 		for (let r = 0; r < st.rows; r++) {
 			const row = [];
-			for (let c = 0; c < st.cols; c++) row.push(lookOf(describeCell(st, r, c, undefined, layerKey)));
+			for (let c = 0; c < st.cols; c++) row.push(lookOf(describeCell(st, r, c, undefined, layerKey), objFramesOf(st, r, c)));
 			grid.push(row);
 		}
 		stages[`${layerKey}/${stageKey}`] = { rows: st.rows, cols: st.cols, cells: grid };
