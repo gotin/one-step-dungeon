@@ -8,7 +8,7 @@
 
 import Foundation
 
-struct Mark: Decodable, Equatable {
+struct Mark: Codable, Equatable {
 	let layer: String
 	/// "列,行"
 	let stage: String
@@ -17,7 +17,7 @@ struct Mark: Decodable, Equatable {
 	var id: String { "\(layer):\(stage)" }
 }
 
-struct MapMarks: Equatable {
+struct MapMarks: Codable, Equatable {
 	private(set) var items: [Mark] = []
 	/// 選んでいる印の id（空＝選択なし）
 	private(set) var selected = ""

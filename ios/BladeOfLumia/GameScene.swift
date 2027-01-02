@@ -6,6 +6,7 @@
 // 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
 // 宝箱に乗ると開く。敵を全滅させると現れる宝箱・入口もある（段16・Chests.swift）。
 // 鍵を拾い、鍵扉へ押して進むと開く（段19・KeyRing.swift）。
+// 進み具合は端末の中へ自動で書く。記録があれば「続きから／はじめから」を出す（段20・SaveData.swift）。
 // 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
 import SpriteKit
@@ -96,6 +97,15 @@ final class GameScene: SKScene {
 	private var gear = HeldGear()
 	private var heartPieces = HeartPieces()
 
+	// MARK: 段20 記録
+	/// nil＝読みも書きもしない（持ち物や場所を変える起動引数を付けたとき）
+	private var store: SaveStore? = .standard
+	/// 最後に書いた（読んだ・始めた）ときの姿
+	private var savedState = SaveData()
+	private var lastSaveCheck: TimeInterval = 0
+	private var titleMenu: TitleMenu?
+	private var titleNode: TitleNode?
+
 	// MARK: 段19 鍵
 	private var keyRing = KeyRing()
 
@@ -171,12 +181,11 @@ final class GameScene: SKScene {
 			showError(error.localizedDescription)
 			return
 		}
-		if let map, let rules, let stage = map.layers[map.startPos.layer]?.stages[map.startPos.stage] {
-			layerName = map.startPos.layer
-			stageKey = map.startPos.stage
-			walker = Walker(stage: stage, rules: rules, row: map.startPos.row, col: map.startPos.col)
-		}
-		if let combat { health = HeroHealth(maxHp: combat.heroMaxHp) }
+		#if DEBUG
+		if Self.changesState { store = nil }
+		#endif
+		let save = store?.load()
+		restore(save ?? SaveData())
 		shotWalls = Set(rules?.shotWalls ?? [])
 		swingHaptic.prepare()
 		#if DEBUG
@@ -184,8 +193,11 @@ final class GameScene: SKScene {
 		#endif
 		walker?.cleared = walkableCells
 		enterField()
+		savedState = snapshot
+		if save != nil { titleMenu = TitleMenu() }
 		layout()
-		openIntro()
+		if save == nil { openIntro() }
+		NotificationCenter.default.addObserver(self, selector: #selector(leaveApp), name: UIApplication.willResignActiveNotification, object: nil)
 		#if DEBUG
 		if UserDefaults.standard.bool(forKey: "openTools") { openPicker() }
 		if let t = UserDefaults.standard.string(forKey: "openPause").flatMap(PauseTab.init(rawValue:)) {
@@ -194,11 +206,126 @@ final class GameScene: SKScene {
 			pauseTab = t
 			openPause()
 		}
+		if UserDefaults.standard.bool(forKey: "continue"), titleMenu != nil { pressTitle(0) }
+		if let r = UserDefaults.standard.string(forKey: "restart"), titleMenu != nil {
+			pressTitle(1)
+			if r != "ask" { pressTitle(1) }
+		}
 		#endif
 		keyboard = KeyboardControl { [weak self] in self?.keyPressed($0) }
 	}
 
+	// MARK: - 記録
+
+	/// いまの遊びの姿（書く物ぜんぶ）
+	private var snapshot: SaveData {
+		var s = SaveData()
+		if let w = walker { s.place = .init(layer: layerName, stage: stageKey, x2: w.x2, y2: w.y2, dir: w.dir) }
+		s.health = health
+		s.sword = heldSword
+		s.gear = gear
+		s.heartPieces = heartPieces
+		s.tools = tools
+		s.keys = keyRing
+		s.charts = charts
+		s.story = story
+		s.rupees = rupees
+		s.visited = visited
+		s.cutBushes = cutBushes
+		s.pickedItems = pickedItems
+		s.openedChests = openedChests
+		s.appeared = appeared
+		s.defeats = defeats
+		return s
+	}
+
+	/// 記録の姿にする（SaveData() なら始めから）。この後に enterField と layout を呼ぶ
+	private func restore(_ s: SaveData) {
+		guard let map, let rules, let combat, let at = s.walker(in: map, rules: rules) else { return }
+		layerName = at.layer
+		stageKey = at.stage
+		walker = at.walker
+		health = s.health ?? HeroHealth(maxHp: combat.heroMaxHp)
+		heldSword = s.sword
+		gear = s.gear
+		heartPieces = s.heartPieces
+		tools = s.tools
+		keyRing = s.keys
+		charts = s.charts
+		story = s.story
+		rupees = s.rupees
+		visited = s.visited
+		cutBushes = s.cutBushes
+		pickedItems = s.pickedItems
+		openedChests = s.openedChests
+		appeared = s.appeared
+		defeats = s.defeats
+		// 入口の上で書いた記録から始めて、最初の1歩で入り直さない
+		entersClosedUntil = gameMs + (enters?.cooldownMs ?? 0)
+	}
+
+	/// 書いてよいとき＝画面を移る途中（盤の外に居る）と倒れている間は書かない
+	private var canSave: Bool { titleMenu == nil && !isTransitioning && gameOverNode == nil && health?.isDead == false }
+
+	/// 進み具合が変わっていれば書く（0.5 秒ごとに見る＝書き忘れる場所ができない）
+	private func saveIfChanged() {
+		guard let store, now - lastSaveCheck >= 0.5, canSave else { return }
+		lastSaveCheck = now
+		let s = snapshot
+		if !s.sameProgress(as: savedState), store.write(s) { savedState = s }
+	}
+
+	/// アプリから離れる＝今の位置と体力も書く
+	@objc private func leaveApp() {
+		guard let store, canSave else { return }
+		let s = snapshot
+		if s != savedState, store.write(s) { savedState = s }
+	}
+
+	private func showTitle() {
+		titleNode?.removeFromParent()
+		titleNode = nil
+		guard let titleMenu else { return }
+		let n = TitleNode(titleMenu, size: size)
+		addChild(n)
+		titleNode = n
+	}
+
+	private func pressTitle(_ i: Int) {
+		talkHaptic.selectionChanged()
+		switch titleMenu?.press(i) {
+		case nil:
+			showTitle()
+		case .resume:
+			titleMenu = nil
+			showTitle()
+		case .restart:
+			titleMenu = nil
+			store?.delete()
+			restore(SaveData())
+			walker?.cleared = walkableCells
+			enterField()
+			savedState = snapshot
+			layout()
+			openIntro()
+		}
+	}
+
 	private func keyPressed(_ press: KeyState.Press) {
+		if let menu = titleMenu {
+			switch press {
+			case .dir:
+				titleMenu?.move()
+				showTitle()
+			case .action, .confirm:
+				pressTitle(menu.selected)
+			case .cancel where menu.confirming:
+				pressTitle(0)
+			default:
+				break
+			}
+			return
+		}
 		if picker != nil { return keyInPicker(press) }
 		if pauseNode != nil { return keyInPause(press) }
 		switch press {
@@ -245,7 +372,12 @@ final class GameScene: SKScene {
 	///   -markSelect 層:列,行    … 覚えた目的地のうち、それを選んで始める
 	///   -autoTool 秒            … その間隔で道具を使う
 	///   -orientation left/right … 島が画面のその側に来る向きにする
+	///   -continue YES           … 記録があれば「続きから」を押す
+	///   -restart ask/yes        … 記録があれば「はじめから」を押す（ask＝確かめる画面まで）
+	/// 場所や持ち物を変える引数（stateArguments）を付けると、記録を読まず、書きもしない
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
+	private static let stateArguments = ["start", "hp", "sword", "boots", "shield", "tools", "keys", "charts", "visited", "marks", "markSelect", "openPause", "openTools"]
+	private static var changesState: Bool { stateArguments.contains { UserDefaults.standard.object(forKey: $0) != nil } }
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
 	private var lastAutoSwing: TimeInterval = 0
@@ -393,6 +525,7 @@ final class GameScene: SKScene {
 		if pauseNode != nil { showPause() }
 		// 倒れた画面が出ているあいだに並べ直したら、出し直す
 		if gameOverNode != nil { showGameOver() }
+		showTitle()
 	}
 
 	/// 靴を持っていて、まだ出ていなければ走るボタンを出す
@@ -502,7 +635,8 @@ final class GameScene: SKScene {
 			for n in enemyNodes.values { n.setAnimFrame(f) }
 		}
 		updateBlink()
-		guard gameOverNode == nil else { return }
+		guard gameOverNode == nil, titleMenu == nil else { return }
+		saveIfChanged()
 		#if DEBUG
 		if autoPause > 0, currentTime - lastAutoPause >= autoPause {
 			if lastAutoPause > 0 { if pauseNode == nil { openPause() } else { closePause() } }
@@ -1371,6 +1505,10 @@ final class GameScene: SKScene {
 	override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
 		for t in touches {
 			let p = t.location(in: self)
+			if titleMenu != nil {
+				if let i = titleNode?.hit(p) { pressTitle(i) }
+				return
+			}
 			if let over = gameOverNode {
 				if over.retryHit(p) { retry(); return }
 				continue

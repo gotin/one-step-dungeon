@@ -69,7 +69,7 @@ struct WalkRules: Decodable {
 	var arrivalBlocked: Set<String> { blocked.union(arrivalWall) }
 }
 
-enum Dir: String, CaseIterable {
+enum Dir: String, CaseIterable, Codable {
 	case up, down, left, right
 
 	/// 半マス単位の (dx, dy)
