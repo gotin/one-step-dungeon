@@ -10,6 +10,7 @@
 // 石へ向かって歩くと押せる。床ボタンは石でも押される（段22・Stones.swift）。
 // 進み具合は端末の中へ自動で書く。記録があれば「続きから／はじめから」を出す（段20・SaveData.swift）。
 // 爆弾を置くと、2秒で壊せる壁といがぐりを吹き飛ばす（段23・Bombs.swift）。
+// ブーメランは行って戻り、敵を気絶させ、床の物を持ち帰る（段24・Boomerang.swift）。
 // 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
 import SpriteKit
@@ -131,6 +132,10 @@ final class GameScene: SKScene {
 	/// 壊した壁（画面 "層/列,行" → セル "行,列" の集合）
 	private var brokenWalls: [String: Set<String>] = [:]
 	private var lastPrickAt: TimeInterval = -.infinity
+
+	// MARK: 段24 ブーメラン（飛んでいる間だけある）
+	private var boomerang: Boomerang?
+	private var boomerangNode: BoomerangNode?
 
 	// MARK: 段17 道具
 	private var tools = HeldTools()
@@ -391,7 +396,8 @@ final class GameScene: SKScene {
 	///   -boots YES              … 疾風の靴を持って始める（走るボタンが出る）
 	///   -autoDash YES           … 走るボタンを押し続ける（靴が無くても走る）
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
-	///   -tools id,id            … その道具を持って始める（例 healPotion,bigHealPotion,bomb。爆弾は持てる数いっぱい）
+	///   -tools id,id            … その道具を持って始める（例 healPotion,bigHealPotion,bomb。爆弾は持てる数いっぱい。boomerang は木）
+	///   -boomerang 段階         … ブーメランを持って始める（0＝木・1＝銀・2＝星）
 	///   -openTools YES          … 道具の一覧を開いて始める
 	///   -openPause items/map    … ポーズ画面を開いて始める（遊び始めの話は出ない）
 	///   -charts YES             … 全部の層の地図とコンパスを持って始める
@@ -405,7 +411,7 @@ final class GameScene: SKScene {
 	///   -restart ask/yes        … 記録があれば「はじめから」を押す（ask＝確かめる画面まで）
 	/// 場所や持ち物を変える引数（stateArguments）を付けると、記録を読まず、書きもしない
 	/// 例：xcrun simctl launch <id> local.dev.bladeoflumia -start field/8,14/4/4 -sword 0 -autoWalk right -autoSwing 0.6
-	private static let stateArguments = ["start", "hp", "sword", "boots", "shield", "tools", "keys", "charts", "visited", "marks", "markSelect", "openPause", "openTools"]
+	private static let stateArguments = ["start", "hp", "sword", "boots", "shield", "tools", "boomerang", "keys", "charts", "visited", "marks", "markSelect", "openPause", "openTools"]
 	private static var changesState: Bool { stateArguments.contains { UserDefaults.standard.object(forKey: $0) != nil } }
 	private var autoWalk: Dir?
 	private var autoSwing: TimeInterval = 0
@@ -438,7 +444,8 @@ final class GameScene: SKScene {
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
 		gear.hasBoots = d.bool(forKey: "boots")
 		keyRing.add(d.integer(forKey: "keys"))
-		if let combat { for id in d.string(forKey: "tools")?.split(separator: ",") ?? [] { _ = tools.add(String(id), combat.tools, count: 99) } }
+		if let combat { for id in d.string(forKey: "tools")?.split(separator: ",") ?? [] { _ = id == "boomerang" ? tools.equipBoomerang(0) : tools.add(String(id), combat.tools, count: 99) } }
+		if let t = d.string(forKey: "boomerang").flatMap(Int.init), combat?.boomerang.tiers.indices.contains(t) == true { _ = tools.equipBoomerang(t) }
 		if d.bool(forKey: "charts") { for id in chartsFile?.layers.keys.map({ $0 }) ?? [] { charts.add(.map, layer: id); charts.add(.compass, layer: id) } }
 		let seen = map?.layers[layerName]?.stages.keys.sorted { $0.split(separator: ",").reversed().compactMap { Int($0) }.lexicographicallyPrecedes($1.split(separator: ",").reversed().compactMap { Int($0) }) } ?? []
 		visited.formUnion(seen.prefix(d.integer(forKey: "visited")).map { "\(layerName)/\($0)" })
@@ -589,7 +596,7 @@ final class GameScene: SKScene {
 		let place = ScreenLayout(size: size, island: island.side, inset: island.inset, rows: stage.rows, cols: stage.cols)
 		self.place = place
 		let cell = place.cell
-		let gone = openCells.union(pickedItems[stageId] ?? []).union(openedChests[stageId] ?? []).union(hiddenCells)
+		let gone = openCells.union(pickedCells).union(openedChests[stageId] ?? []).union(hiddenCells)
 		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: gone, opened: keyRing.opened(in: stageId))
 		b.position = place.board.origin
 		addChild(b)
@@ -633,6 +640,7 @@ final class GameScene: SKScene {
 		for d in drops.items { showDrop(d, on: b, atlas: atlas) }
 		// 飛んでいる槍は次の刻みに updateShot が作り直す
 		shotNodes = [:]
+		boomerangNode = nil
 		updateUnreadMarks()
 		return b
 	}
@@ -888,7 +896,7 @@ final class GameScene: SKScene {
 	/// 拾ったら true（Web 版と同じく、床の物を拾った1歩では落とし物は拾わない）
 	private func pickUpFloorItem() -> Bool {
 		guard let walker, let rules, let combat else { return false }
-		let picked = pickedItems[stageId] ?? []
+		let picked = pickedCells
 		if let key = FloorItems.key(under: walker, rules: rules, picked: picked, hidden: hiddenCells) {
 			pickedItems[stageId, default: []].insert(key)
 			let p = key.split(separator: ",").compactMap { Int($0) }
@@ -1019,6 +1027,14 @@ final class GameScene: SKScene {
 		case .bombBag:
 			tools.widen("bomb", by: chest.value)
 			text = "\(chest.name)を手に入れた！（爆弾を \(tools.limit("bomb", combat.tools)) 個まで 持てる）"
+		case .boomerang:
+			let t = combat.boomerang.tiers[chest.value]
+			if tools.equipBoomerang(chest.value) {
+				noteTool("boomerang")
+				text = "\(t.name)を手に入れた！" + (chest.value > 0 ? "（ATK\(t.atk)・射程\(Int(t.range))）" : "")
+			} else {
+				text = "\(t.name)を拾った（今のブーメランの方が強い）"
+			}
 		case .boots:
 			gear.hasBoots = true
 			showDashButton()
@@ -1054,7 +1070,7 @@ final class GameScene: SKScene {
 		toolNodes.values.forEach { $0.removeFromParent() }
 		toolNodes = [:]
 		guard let place, let atlas, let combat else { return }
-		if shownButtons.contains(.useTool), let tool = tools.active.flatMap({ combat.tools[$0] }) {
+		if shownButtons.contains(.useTool), let tool = tools.active.flatMap({ tools.look($0, combat) }) {
 			let b = addButton(.useTool, "", place)
 			// 絵は 32 ドットの箱の中で半分ほどの大きさ
 			let side = place.buttons[.useTool]!.radius * 2
@@ -1093,7 +1109,7 @@ final class GameScene: SKScene {
 
 	private func useTool() {
 		guard canUseTools, let combat, var h = health else { return }
-		let tool = tools.active.flatMap { combat.tools[$0] }
+		let tool = tools.active.flatMap { tools.look($0, combat) }
 		switch tools.use(combat.tools, on: &h) {
 		case .none:
 			messageBar?.show("道具がない！")
@@ -1102,6 +1118,8 @@ final class GameScene: SKScene {
 		case .placed:
 			placeBomb(combat.bomb)
 			updateToolButtons()
+		case .thrown:
+			throwBoomerang(combat)
 		case .full:
 			messageBar?.show("HP は満タン！")
 		case .healed:
@@ -1111,6 +1129,105 @@ final class GameScene: SKScene {
 			dropHaptic.impactOccurred()
 			messageBar?.show("HP を回復した！（\(h.hp)/\(h.maxHp)）", icons: tool.map { [($0.sprite, $0.pal)] } ?? [])
 		}
+	}
+
+	// MARK: - ブーメラン
+
+	/// 拾ったセル＋ブーメランが運んでいる途中のセル＝床に無い物
+	private var pickedCells: Set<String> { (pickedItems[stageId] ?? []).union(boomerang?.cargoCells ?? []) }
+
+	/// 飛んでいる間は黙って断る（Web 版と同じ。飛んでいるのが見えている）
+	private func throwBoomerang(_ combat: CombatRules) {
+		guard boomerang == nil, let walker, combat.boomerang.tiers.indices.contains(tools.boomerang) else { return }
+		boomerang = Boomerang(from: walker, tier: combat.boomerang.tiers[tools.boomerang])
+		showBoomerang(seconds: 0)
+		dropHaptic.impactOccurred()
+	}
+
+	private func showBoomerang(seconds: TimeInterval) {
+		guard let b = boomerang, let board, let atlas, let combat else { return }
+		if boomerangNode == nil {
+			let n = BoomerangNode(b, atlas: atlas, board: board, tickMs: combat.tickMs)
+			board.addChild(n)
+			boomerangNode = n
+		}
+		boomerangNode?.fly(to: b, cargo: b.cargo.last.flatMap { cargoTexture($0, atlas, combat) }, on: board, seconds: seconds)
+	}
+
+	private func cargoTexture(_ c: Boomerang.Cargo, _ atlas: SpriteAtlas, _ combat: CombatRules) -> SKTexture? {
+		switch c {
+		case .key: return atlas.texture("key", palette: "key")
+		case let .rupee(_, value): return atlas.texture("rupee", palette: value >= 5 ? "rupeeBlue" : "rupee")
+		case let .potion(_, id): return combat.tools[id].flatMap { atlas.texture($0.sprite, palette: $0.pal) }
+		case let .drop(kind): return atlas.texture(kind.rawValue, palette: kind.rawValue)
+		}
+	}
+
+	private func tickBoomerang(_ combat: CombatRules, seconds: TimeInterval) {
+		guard var b = boomerang, let walker, let rules, let board else { return }
+		let caught = b.tick(hero: walker, blockedBy: shotWalls) { [self] b, first in
+			let before = field?.enemies ?? []
+			let hits = field?.touch(b, first: first, now: gameMs, stunMs: combat.boomerang.stunMs) ?? []
+			for hit in hits {
+				guard let target = before.first(where: { $0.id == hit.id }) else { continue }
+				showHit(hit, on: target, board: board)
+				if !hit.killed { board.showStun(at: target.pos, seconds: Double(combat.boomerang.stunMs) / 1000) }
+			}
+			return hits.map(\.id)
+		} collect: { [self] b in
+			let at = b.cell
+			// 床の物と落とし物が同じセルにあれば、両方取る
+			var dropped: [Boomerang.Cargo] = []
+			if let d = drops.pick(r: at.r, c: at.c) {
+				dropNodes.removeValue(forKey: d.id)?.removeFromParent()
+				dropped = [.drop(d.kind)]
+			}
+			guard let c = FloorItems.cargo(r: at.r, c: at.c, in: walker.stage, rules: rules, picked: (pickedItems[stageId] ?? []).union(b.cargoCells), hidden: hiddenCells) else { return dropped }
+			if case let .potion(_, id) = c, tools.isFull(id, combat.tools) {
+				if let t = combat.tools[id] { messageBar?.show("\(t.name)は もう持てない！", icons: [(t.sprite, t.pal)]) }
+				return dropped
+			}
+			board.removeObj(r: at.r, c: at.c)
+			return [c] + dropped
+		}
+		guard caught else {
+			boomerang = b
+			return showBoomerang(seconds: seconds)
+		}
+		boomerang = nil
+		if let hero { boomerangNode?.caught(at: hero.position, seconds: seconds) }
+		boomerangNode = nil
+		dropHaptic.impactOccurred()
+		for c in b.cargo { receive(c, combat) }
+	}
+
+	/// 持ち帰った物を受け取る
+	private func receive(_ c: Boomerang.Cargo, _ combat: CombatRules) {
+		let blade = (sprite: "boomerang", palette: combat.boomerang.tiers[tools.boomerang].pal)
+		switch c {
+		case let .drop(kind):
+			return gain(kind)
+		case .key:
+			keyRing.add()
+			updateWallet()
+			messageBar?.show("ブーメランが鍵を持ち帰った！", icons: [blade, ("key", "key")])
+		case let .rupee(_, value):
+			rupees += value
+			updateWallet()
+			messageBar?.show("ブーメランがルピー\(value > 1 ? "×\(value)" : "")を持ち帰った！", icons: [blade, ("rupee", value >= 5 ? "rupeeBlue" : "rupee")])
+		case let .potion(_, id):
+			guard let t = combat.tools[id] else { return }
+			guard tools.add(id, combat.tools) else {
+				// 運んでいる間に満杯になった＝床へ戻す（飛び終わった後∴描き直せば元の所に出る）
+				messageBar?.show("\(t.name)は もう持てない！", icons: [(t.sprite, t.pal)])
+				buildBoard()
+				return
+			}
+			updateToolButtons()
+			messageBar?.show("ブーメランが\(t.name)を持ち帰った！", icons: [blade, (t.sprite, t.pal)])
+		}
+		if let cell = c.cell { pickedItems[stageId, default: []].insert(cell) }
+		pickHaptic.notificationOccurred(.success)
 	}
 
 	// MARK: - 爆弾
@@ -1171,7 +1288,7 @@ final class GameScene: SKScene {
 	private func showPicker() {
 		picker?.removeFromParent()
 		guard let atlas, let combat, let place else { return }
-		let n = ToolPickerNode(tools.ids.compactMap { combat.tools[$0] }, counts: tools.ids.map(shownCount), selected: pickerIndex, atlas: atlas, size: size,
+		let n = ToolPickerNode(tools.ids.compactMap { tools.look($0, combat) }, counts: tools.ids.map(shownCount), selected: pickerIndex, atlas: atlas, size: size,
 							   center: CGPoint(x: place.board.midX, y: place.board.midY))
 		addChild(n)
 		picker = n
@@ -1229,7 +1346,7 @@ final class GameScene: SKScene {
 		pauseNode?.removeFromParent()
 		guard let atlas, let combat else { return }
 		var m = PauseModel()
-		m.tools = tools.ids.compactMap { id in combat.tools[id].map { ($0, tools.counts[id] ?? 0) } }
+		m.tools = tools.ids.compactMap { id in tools.look(id, combat).map { ($0, tools.counts[id] ?? 0) } }
 		m.activeTool = tools.active.flatMap { tools.ids.firstIndex(of: $0) }
 		m.hearts = health?.hearts(hpPerHeart: combat.hpPerHeart) ?? []
 		m.pieces = heartPieces.count
@@ -1376,7 +1493,11 @@ final class GameScene: SKScene {
 	private func pickUpDrop() {
 		guard let walker, let d = drops.pick(under: walker) else { return }
 		dropNodes.removeValue(forKey: d.id)?.removeFromParent()
-		switch d.kind {
+		gain(d.kind)
+	}
+
+	private func gain(_ kind: DropKind) {
+		switch kind {
 		case .rupee:
 			gainRupees(1)
 		case .bomb:
@@ -1488,6 +1609,7 @@ final class GameScene: SKScene {
 		drops.clear()
 		shots.clear()
 		bombs.clear()
+		boomerang = nil
 		shotLooks = [:]
 		visited.insert(stageId)
 		guard let walker, let combat else { return }
@@ -1562,6 +1684,7 @@ final class GameScene: SKScene {
 				hurtHero(atk, combat)
 			}
 		}
+		tickBoomerang(combat, seconds: tick)
 	}
 
 	private func updateShot(_ shot: EnemyShot, seconds: TimeInterval) {

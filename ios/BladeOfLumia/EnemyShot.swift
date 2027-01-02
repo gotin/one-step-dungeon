@@ -62,7 +62,7 @@ struct EnemyShots {
 			for _ in 0..<subs {
 				s.x += Double(s.dx) * step / Double(subs)
 				s.y += Double(s.dy) * step / Double(subs)
-				if Self.isBlocked(s, hero: hero, walls: walls) {
+				if Self.isBlocked(x: s.x, y: s.y, hero: hero, walls: walls) {
 					events.append(.removed(s))
 					return nil
 				}
@@ -79,9 +79,9 @@ struct EnemyShots {
 	}
 
 	/// 盤の外か、止める壁の上か（いるセルの丸めは Web 版 toTileIndex＝floor(v + 0.5)）
-	private static func isBlocked(_ s: EnemyShot, hero: Walker, walls: Set<String>) -> Bool {
-		guard s.x >= 0, s.y >= 0 else { return true }
-		let r = Int((s.y + 0.5).rounded(.down)), c = Int((s.x + 0.5).rounded(.down))
+	static func isBlocked(x: Double, y: Double, hero: Walker, walls: Set<String>) -> Bool {
+		guard x >= 0, y >= 0 else { return true }
+		let r = Int((y + 0.5).rounded(.down)), c = Int((x + 0.5).rounded(.down))
 		guard let tile = hero.stage.tile(r, c) else { return true }
 		return walls.contains(tile) && !hero.cleared.contains("\(r),\(c)")
 	}

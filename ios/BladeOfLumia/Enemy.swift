@@ -94,6 +94,13 @@ struct CombatRules: Decodable {
 	let drops: DropRules
 	/// 爆弾（段23）
 	let bomb: BombRules
+	struct Boomerang: Decodable {
+		/// 当たった敵が気絶している長さ
+		let stunMs: Int
+		let tiers: [BoomerangTier]
+	}
+	/// ブーメラン（段24）
+	let boomerang: Boomerang
 	let enemies: [String: Enemy]
 }
 
@@ -112,6 +119,8 @@ struct Enemy {
 	var noticed = false
 	/// 予告が明ける時刻（nil＝予告していない）
 	var slamAt: Int?
+	/// 気絶が明ける時刻（段24）
+	fileprivate(set) var stunUntil = 0
 
 	fileprivate var accum = 0.0
 	fileprivate var lastAttack = 0
@@ -204,6 +213,14 @@ struct EnemyField {
 	}
 
 	private mutating func step(_ i: Int, now: Int, hero: inout Walker, push: PushStone, events: inout [Event]) {
+		// 気絶している間は何もしない。構えていた体当たりも捨てる
+		if now < enemies[i].stunUntil {
+			if enemies[i].slamAt != nil {
+				enemies[i].slamAt = nil
+				events.append(.windupEnded(enemies[i].id))
+			}
+			return
+		}
 		// ① 立っている予告を先に解決する（この刻みは動かない）
 		var busy = false
 		if let at = enemies[i].slamAt {
@@ -388,6 +405,18 @@ struct EnemyField {
 		enemies.indices.reversed().compactMap { i in
 			let p = enemies[i].pos
 			return cells.contains("\(Sword.tileIndex(p.y2)),\(Sword.tileIndex(p.x2))") ? hit(i, atk: atk, now: now) : nil
+		}
+	}
+
+	/// ブーメランが触れている敵に当て、気絶させる（Web 版 checkProjHit）。hits＝もう当たった敵・first＝1体だけ
+	mutating func touch(_ b: BladeOfLumia.Boomerang, first: Bool, now: Int, stunMs: Int) -> [Strike] {
+		let near = enemies.filter { e in
+			!b.hits.contains(e.id) && abs(b.x - Double(e.pos.x2) / 2) < BladeOfLumia.Boomerang.hitRadius && abs(b.y - Double(e.pos.y2) / 2) < BladeOfLumia.Boomerang.hitRadius
+		}.map(\.id)
+		return near.prefix(first ? 1 : near.count).compactMap { id in
+			guard let i = enemies.firstIndex(where: { $0.id == id }) else { return nil }
+			enemies[i].stunUntil = now + stunMs
+			return hit(i, atk: b.tier.atk, now: now)
 		}
 	}
 

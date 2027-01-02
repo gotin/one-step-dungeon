@@ -19,6 +19,7 @@
 //   ⑨: ポーズ画面の地図（maps.json）の色・通路の口・入口・ボスが Web 版の描き方と同じ（段18）
 //   ⑫: スイッチと門のタイル・つながり・スイッチで現れる物・開いた門の床の色と水門の枠が Web 版と同じ（段21）
 //   ⑭: 爆弾・壊せる壁・いがぐりの数値とタイル・壁が壊れると現れる物が Web 版と同じ（段23）
+//   ⑮: ブーメランの段階・気絶の長さ・宝箱が Web 版と同じ（段24）
 //   ④: 盤面が指す絵とパレットがすべて書き出されている（iPhone 版で絵が欠けない）
 
 import { test, expect } from '@playwright/test';
@@ -32,7 +33,7 @@ import { describeCell, cellGlanceColor, cellBaseColor } from '../shared/cell-app
 import { liftGroundTiles } from '../shared/ground-layer.js';
 import { ENEMY_META } from '../shared/enemies.js';
 import { TILE } from '../shared/tiles.js';
-import { SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX, BOOMERANG_TIERS } from '../shared/items.js';
 import { layerEntranceStages } from '../shared/exits.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
 import { NPC_SPRITE_MAP } from '../shared/npcs.js';
@@ -523,4 +524,33 @@ test('⑭ 爆弾の数値・壁が壊れると現れる物・いがぐりが Web
 		}
 	}
 	expect(count).toEqual({ walls: 49, burrs: 8, appear: 2, chests: 4, bags: 3, floor: 7 });
+});
+
+// ⑮ ブーメラン（段24）
+test('⑮ ブーメランの段階・気絶の長さ・宝箱が Web 版と同じ', () => {
+	expect(out.combat.boomerang).toEqual({
+		stunMs: C.BOOMERANG_STUN_MS,
+		tiers: BOOMERANG_TIERS.map((t) => ({ name: t.name, atk: t.atk, speed: t.speed, range: t.maxRange, pal: t.pal })),
+	});
+	for (const t of out.combat.boomerang.tiers) expect(out.sprites.palettes[t.pal], t.name).toBeTruthy();
+	expect(out.combat.tools.boomerang).toMatchObject({ name: BOOMERANG_TIERS[0].name, max: 1, placed: false, sprite: 'boomerang', pal: 'boomerang' });
+	// iPhone 版は弱点・打ち返し・気絶しない敵をまだ読まない＝そういう敵を移したら、ここで気づく
+	for (const tile of Object.keys(out.combat.enemies)) {
+		const m = ENEMY_META[tile];
+		expect(['boomerang', 'bomb'], tile).not.toContain(m.weakness?.type);
+		expect([m.reflectsProjectiles ?? false, m.meleeOnly ?? false, m.stunnable ?? !m.isBoss], tile).toEqual([false, false, true]);
+	}
+	const got = [];
+	for (const [id, chests] of Object.entries(out.chests.stages)) {
+		const [layerKey, stageKey] = id.split('/');
+		const stage = out.map.layers[layerKey].stages[stageKey];
+		// 床に置いたブーメランは拾う決まりを移していない＝置いたら、ここで気づく
+		expect(stage.tiles.flat(), id).not.toContain(TILE.ITEM_BOOMERANG);
+		for (const [key, c] of Object.entries(chests)) {
+			const src = stage.chestContents[key];
+			if (src.type === 'boomerang' || src.item === 'boomerang') expect(c.kind, id).toBe('boomerang');
+			if (c.kind === 'boomerang') got.push([id, c.value]);
+		}
+	}
+	expect(got.sort()).toEqual([['dark_tower/2,5', 2], ['dungeon_2/1,1', 0], ['field/12,19', 1]]);
 });
