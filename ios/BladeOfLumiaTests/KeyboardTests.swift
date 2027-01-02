@@ -14,7 +14,7 @@ final class KeyboardTests: XCTestCase {
 		for (arrow, letter, dir) in pairs {
 			for key in [arrow, letter] {
 				var k = KeyState()
-				XCTAssertNil(k.change(key, pressed: true))
+				XCTAssertEqual(k.change(key, pressed: true), .dir(dir))
 				XCTAssertEqual(k.current, dir)
 				k.useTap()
 				XCTAssertEqual(k.current, dir, "押しているあいだは歩き続ける")
@@ -53,6 +53,10 @@ final class KeyboardTests: XCTestCase {
 			XCTAssertNil(k.change(key, pressed: false))
 		}
 		XCTAssertEqual(k.change(.returnOrEnter, pressed: true), .confirm)
+		XCTAssertEqual(k.change(.keyB, pressed: true), .useTool)
+		XCTAssertEqual(k.change(.keyX, pressed: true), .switchTool)
+		XCTAssertEqual(k.change(.keyX, pressed: false), .switchRelease)
+		XCTAssertEqual(k.change(.escape, pressed: true), .cancel)
 		XCTAssertNil(k.change(.keyQ, pressed: true))
 		XCTAssertEqual(k.current, .left)
 	}

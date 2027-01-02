@@ -86,6 +86,8 @@ struct CombatRules: Decodable {
 	let shields: [ShieldTier]
 	/// 器1つになるかけらの数
 	let heartPiecesPerHeart: Int
+	/// 道具（段17）
+	let tools: [String: ToolRules]
 	let respawnMoves: Int
 	let drops: DropRules
 	let enemies: [String: Enemy]

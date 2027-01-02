@@ -34,7 +34,7 @@ import { liftGroundTiles } from '../shared/ground-layer.js';
 import { SPRITES, PAL } from '../shared/sprites.js';
 import { TILE, FOOT_SOLID_TILES } from '../shared/tiles.js';
 import { STATEFUL_TILES, statefulTileClosed } from '../game/passable.js';
-import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META } from '../shared/items.js';
+import { SWORD_TIERS, BASE_ATK, RUPEE_VALUE, ARMOR_TIERS, BASE_DEF, SHIELD_TIERS, HEART_PIECES_PER_HEART, ITEM_META, ITEM_STACK_MAX } from '../shared/items.js';
 import { ENEMY_META, PROJECTILE_SPRITE } from '../shared/enemies.js';
 import { NPC_SPRITE_MAP, NPC_DEFAULT_DIALOG } from '../shared/npcs.js';
 import { READABLE_SIGN_TILES } from '../shared/tiles.js';
@@ -148,11 +148,14 @@ part('markBubble', 'markBubble');
 for (const s of ['shield', 'shieldSide', 'shieldBack']) for (const t of SHIELD_TIERS) part(s, t.pal);
 part('chest', 'chest');
 // 中身 → iPhone 版の種類と値。null＝iPhone 版にまだ無い物
+// iPhone 版で使える道具（段17＝回復薬だけ）。ほかの道具は、使い方を移した段でここに足す
+const IOS_TOOLS = ['healPotion', 'bigHealPotion'];
 function chestReward(content) {
 	const { type } = content, item = type === 'item' ? content.item : null;
 	if (type === 'rupee') return ['rupee', content.value];
 	if (type === 'heartContainer' || item === 'heartContainer') return ['heart', 0];
 	if (item === 'heartPiece') return ['heartPiece', 0];
+	if (IOS_TOOLS.includes(item)) return ['tool', 0];
 	if (item === 'swiftBoots') return ['boots', 0];
 	if (type === 'armor') return ['armor', content.armorTier ?? 0];
 	// 打ち返す盾（鉄・ミラー）は、打ち返しを移すまで渡さない
@@ -172,6 +175,7 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 			(chestStages[`${layerKey}/${stageKey}`] ??= {})[key] = {
 				kind: got?.[0] ?? 'other', value: got?.[1] ?? 0, ready: !!got,
 				name: content.name ?? ITEM_META[content.item]?.name ?? tierName ?? '', sprite, palette,
+				...(got?.[0] === 'tool' && { item: content.item }),
 			};
 		}
 	}
@@ -279,6 +283,8 @@ const rules = {
 	swordItem: TILE.ITEM_SWORD,
 	// 床のルピー → 額面（同 ITEM_RUPEE / ITEM_RUPEE_LARGE・段10）
 	rupeeItems: { [TILE.ITEM_RUPEE]: RUPEE_VALUE.rupee, [TILE.ITEM_RUPEE_LARGE]: RUPEE_VALUE.rupeeBlue },
+	// 床の回復薬 → 道具の id（同 ITEM_HEAL_POTION / ITEM_BIG_HEAL_POTION・段17）
+	potionItems: { [TILE.ITEM_HEAL_POTION]: 'healPotion', [TILE.ITEM_BIG_HEAL_POTION]: 'bigHealPotion' },
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない
@@ -352,6 +358,12 @@ console.log(write('combat.json', {
 	armors: ARMOR_TIERS.map((t) => ({ name: t.name, def: BASE_DEF + t.def })),
 	shields: SHIELD_TIERS.map((t) => ({ name: t.name, pal: t.pal })),
 	heartPiecesPerHeart: HEART_PIECES_PER_HEART,
+	// 道具（段17）：名前・回復の量・持てる数・絵
+	tools: Object.fromEntries(IOS_TOOLS.map((id) => {
+		const { name, healAmount, sprite, pal } = ITEM_META[id];
+		const [s, p] = part(sprite, pal);
+		return [id, { name, heal: healAmount, max: ITEM_STACK_MAX[id], sprite: s, pal: p }];
+	})),
 	respawnMoves: RESPAWN_MOVES,
 	// 落とし物（段10）。矢と爆弾は、弓と爆弾を手に入れるまで Web 版でも出ない＝まだ書き出さない
 	drops: {
