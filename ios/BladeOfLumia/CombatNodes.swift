@@ -174,30 +174,44 @@ extension BoardNode {
 	}
 }
 
-/// 財布（ルピーの絵と数・Web 版 #hud-wallet）。原点は中心
+/// 財布（ルピーの絵と数・Web 版 #hud-wallet）と、持っているときだけ右に並ぶ鍵の数（段19）。原点は中心
 final class WalletNode: SKNode {
 	private let icon: SKSpriteNode
 	private let label = SKLabelNode(fontNamed: "Menlo-Bold")
+	private let keyIcon: SKSpriteNode
+	private let keyLabel = SKLabelNode(fontNamed: "Menlo-Bold")
+	/// 見えている幅（絵の箱の余白は除く）
+	private(set) var width: CGFloat = 0
 
 	init(atlas: SpriteAtlas) {
+		keyIcon = SKSpriteNode(texture: atlas.texture("key", palette: "key"), size: CGSize(width: 32, height: 32))
 		icon = SKSpriteNode(texture: atlas.texture("rupee", palette: "rupee"), size: CGSize(width: 40, height: 40))
 		super.init()
-		label.fontSize = 18
-		label.fontColor = .white
-		label.verticalAlignmentMode = .center
-		label.horizontalAlignmentMode = .left
+		for l in [label, keyLabel] {
+			l.fontSize = 18
+			l.fontColor = .white
+			l.verticalAlignmentMode = .center
+			l.horizontalAlignmentMode = .left
+			addChild(l)
+		}
 		addChild(icon)
-		addChild(label)
+		addChild(keyIcon)
 	}
 
 	required init?(coder: NSCoder) { fatalError() }
 
-	func show(_ rupees: Int) {
+	func show(_ rupees: Int, keys: Int) {
 		label.text = "\(rupees)"
 		// 絵は箱の中で半分ほどの幅＝見えている幅（20）で真ん中に寄せる
-		let w = 20 + 6 + label.frame.width
-		icon.position.x = -w / 2 + 10
-		label.position.x = -w / 2 + 26
+		let purse = 20 + 6 + label.frame.width
+		keyLabel.text = "\(keys)"
+		keyIcon.isHidden = keys == 0
+		keyLabel.isHidden = keys == 0
+		width = purse + (keys == 0 ? 0 : 10 + 20 + 4 + keyLabel.frame.width)
+		icon.position.x = -width / 2 + 10
+		label.position.x = -width / 2 + 26
+		keyIcon.position.x = -width / 2 + purse + 20
+		keyLabel.position.x = -width / 2 + purse + 34
 	}
 }
 

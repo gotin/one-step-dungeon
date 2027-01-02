@@ -100,7 +100,13 @@ function objFramesOf(st, r, c) {
 	return STILL_TILES.has(tile) ? [0] : undefined;
 }
 
-function lookOf(d, objFrames) {
+// 開いた鍵扉の絵（game/render-board.js の DOOR の分岐：横に連なった扉は doorLopen・単独は doorOpen。反転は閉じた絵と同じ）
+function openObjOf(d, tile) {
+	if (tile !== TILE.DOOR) return undefined;
+	return part(d.obj.spr === 'doorL' ? 'doorLopen' : 'doorOpen', d.obj.pal, d.obj.flipX);
+}
+
+function lookOf(d, objFrames, openObj) {
 	const look = {
 		base: d.baseColor,
 		ground: d.ground ? part(d.ground.spr, d.ground.pal) : null,
@@ -111,6 +117,7 @@ function lookOf(d, objFrames) {
 		// 状態で絵が変わる物（宝箱・扉など）は基本形を描き、状態は iPhone 版の分岐が持つ
 		stateful: d.obj?.role === 'stateful' ? 1 : 0,
 		objFrames,
+		openObj,
 	};
 	const key = JSON.stringify(look);
 	let i = lookIndex.get(key);
@@ -128,7 +135,10 @@ for (const [layerKey, layer] of Object.entries(map.layers)) {
 		const grid = [];
 		for (let r = 0; r < st.rows; r++) {
 			const row = [];
-			for (let c = 0; c < st.cols; c++) row.push(lookOf(describeCell(st, r, c, undefined, layerKey), objFramesOf(st, r, c)));
+			for (let c = 0; c < st.cols; c++) {
+				const d = describeCell(st, r, c, undefined, layerKey);
+				row.push(lookOf(d, objFramesOf(st, r, c), openObjOf(d, st.tiles[r][c])));
+			}
 			grid.push(row);
 		}
 		stages[`${layerKey}/${stageKey}`] = { rows: st.rows, cols: st.cols, cells: grid };
@@ -152,6 +162,8 @@ for (const h of ['heart', 'heartHalf', 'heartEmpty']) part(h, h);
 part('rupee', 'rupee');
 part('rupee', 'rupeeBlue');
 part('bush', 'bush');
+// 鍵の数と知らせの絵（段19）
+part('key', 'key');
 
 // 未読の目的地の吹き出し（段13）
 part('markBubble', 'markBubble');
@@ -316,6 +328,8 @@ const rules = {
 	// 床の地図・コンパス（game/player.js pickDungeonItem・段18）
 	mapItem: TILE.ITEM_DUNGEON_MAP,
 	compassItem: TILE.ITEM_COMPASS,
+	// 床の鍵（game/player.js handleTileEvent の KEY・段19）
+	keyItem: TILE.KEY,
 	// 飛ぶ物を止めるタイル（game/projectile.js isTilePassableForProj・壊せる壁は iPhone 版ではまだ壊れない）
 	shotWalls: [TILE.WALL, TILE.BREAKABLE_WALL],
 	// 飛ぶ敵が越えるタイル（game/passable.js enemyTilePassable の 'air'・段15）。壁・木・穴・閉じた門は越えない

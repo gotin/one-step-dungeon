@@ -5,6 +5,7 @@
 // 目の前に人・看板があるときは、同じボタンが「話す」「読む」になる（段13・Talk.swift）。
 // 入口（'>'）に乗ると洞窟・ダンジョンへ入り、中の入口から出る（段14・MapEnters.swift）。
 // 宝箱に乗ると開く。敵を全滅させると現れる宝箱・入口もある（段16・Chests.swift）。
+// 鍵を拾い、鍵扉へ押して進むと開く（段19・KeyRing.swift）。
 // 右上の「Ⅱ」でポーズ画面（持ち物と地図）を開く（段18・PauseScreen.swift）。操作の案もその中で切り替える（選んだ案は覚えておく）。
 
 import SpriteKit
@@ -95,6 +96,9 @@ final class GameScene: SKScene {
 	private var gear = HeldGear()
 	private var heartPieces = HeartPieces()
 
+	// MARK: 段19 鍵
+	private var keyRing = KeyRing()
+
 	// MARK: 段17 道具
 	private var tools = HeldTools()
 	private var toolNodes: [ScreenLayout.Button: SKNode] = [:]
@@ -178,7 +182,7 @@ final class GameScene: SKScene {
 		#if DEBUG
 		applyDebugLaunchArguments()
 		#endif
-		walker?.cleared = openCells
+		walker?.cleared = walkableCells
 		enterField()
 		layout()
 		openIntro()
@@ -227,6 +231,7 @@ final class GameScene: SKScene {
 	///   -dropAlways YES         … 敵と茂みから必ず落ちる（ルピーとハートを交互に。heart / rupee と書けばその1種類だけ）
 	///   -hp 体力                … その体力で始める（ハート半分＝1）
 	///   -sword 段階             … その段階の剣を持って始める（0＝木の剣。書かなければ剣なし）
+	///   -keys 数                … その数の鍵を持って始める
 	///   -boots YES              … 疾風の靴を持って始める（走るボタンが出る）
 	///   -autoDash YES           … 走るボタンを押し続ける（靴が無くても走る）
 	///   -shield 段階            … その段階の盾を持って始める（0＝木の盾）
@@ -271,6 +276,7 @@ final class GameScene: SKScene {
 		if let combat, hp > 0, hp < combat.heroMaxHp { _ = health?.takeDamage(combat.heroMaxHp - hp, now: 0, invincibleMs: 0) }
 		if let s = d.string(forKey: "sword").flatMap(Int.init), combat?.swords.indices.contains(s) == true { _ = heldSword.equip(s) }
 		gear.hasBoots = d.bool(forKey: "boots")
+		keyRing.add(d.integer(forKey: "keys"))
 		if let combat { for id in d.string(forKey: "tools")?.split(separator: ",") ?? [] { _ = tools.add(String(id), combat.tools) } }
 		if d.bool(forKey: "charts") { for id in chartsFile?.layers.keys.map({ $0 }) ?? [] { charts.add(.map, layer: id); charts.add(.compass, layer: id) } }
 		let seen = map?.layers[layerName]?.stages.keys.sorted { $0.split(separator: ",").reversed().compactMap { Int($0) }.lexicographicallyPrecedes($1.split(separator: ",").reversed().compactMap { Int($0) }) } ?? []
@@ -376,8 +382,8 @@ final class GameScene: SKScene {
 		wallet.position.x = place.left.midX
 		wallet.zPosition = 200
 		addChild(wallet)
-		wallet.show(rupees)
 		walletNode = wallet
+		updateWallet()
 		markGuideNode = nil
 		updateMarkGuide()
 		updateHearts()
@@ -422,7 +428,7 @@ final class GameScene: SKScene {
 		self.place = place
 		let cell = place.cell
 		let gone = openCells.union(pickedItems[stageId] ?? []).union(openedChests[stageId] ?? []).union(hiddenCells)
-		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: gone)
+		let b = BoardNode(stage: stage, looks: cells.looks, atlas: atlas, cell: cell, cleared: gone, opened: keyRing.opened(in: stageId))
 		b.position = place.board.origin
 		addChild(b)
 		board = b
@@ -536,6 +542,7 @@ final class GameScene: SKScene {
 		guard currentTime - lastStepAt >= stepSeconds else { return }
 		lastStepAt = currentTime
 		keyboard?.useTap()
+		openDoorAhead(&w, d)
 		let moved = w.step(d, enemies: field?.positions ?? [])
 		walker = w
 		placeHero(animated: moved)
@@ -545,12 +552,46 @@ final class GameScene: SKScene {
 		}
 	}
 
+	// MARK: - 鍵扉
+
+	/// 行く手が閉じた扉なら、鍵を1個使って開ける（開いたら同じ1歩で進む＝Web 版 movePlayer の順）
+	private func openDoorAhead(_ w: inout Walker, _ d: Dir) {
+		guard let rules else { return }
+		switch keyRing.tryOpen(w, d, in: stageId, door: rules.door) {
+		case .noDoor:
+			break
+		case .noKey:
+			messageBar?.show("鍵がない！", icons: [("key", "key")], seconds: 1.5)
+		case let .opened(cells):
+			w.cleared = walkableCells
+			for key in cells {
+				let p = key.split(separator: ",").compactMap { Int($0) }
+				board?.openDoor(r: p[0], c: p[1])
+			}
+			updateWallet()
+			blockHaptic.impactOccurred()
+			messageBar?.show("扉を開けた！", icons: [("key", "key")], seconds: 1.5)
+		}
+	}
+
+	private func updateWallet() { walletNode?.show(rupees, keys: keyRing.count) }
+
 	// MARK: - 床の物を拾う
 
 	/// 拾ったら true（Web 版と同じく、床の物を拾った1歩では落とし物は拾わない）
 	private func pickUpFloorItem() -> Bool {
 		guard let walker, let rules, let combat else { return false }
 		let picked = pickedItems[stageId] ?? []
+		if let key = FloorItems.key(under: walker, rules: rules, picked: picked, hidden: hiddenCells) {
+			pickedItems[stageId, default: []].insert(key)
+			let p = key.split(separator: ",").compactMap { Int($0) }
+			board?.removeObj(r: p[0], c: p[1])
+			keyRing.add()
+			updateWallet()
+			pickHaptic.notificationOccurred(.success)
+			messageBar?.show("鍵を手に入れた！", icons: [("key", "key")])
+			return true
+		}
 		if let item = FloorItems.rupee(under: walker, rules: rules, picked: picked) {
 			pickedItems[stageId, default: []].insert("\(item.r),\(item.c)")
 			board?.removeObj(r: item.r, c: item.c)
@@ -631,7 +672,7 @@ final class GameScene: SKScene {
 		switch chest.kind {
 		case .rupee:
 			rupees += chest.value
-			walletNode?.show(rupees)
+			updateWallet()
 			text = "ルピー ×\(chest.value)"
 		case .heart:
 			health?.addHeart(hpPerHeart: combat.hpPerHeart)
@@ -790,6 +831,7 @@ final class GameScene: SKScene {
 		m.pieces = heartPieces.count
 		m.piecesPerHeart = combat.heartPiecesPerHeart
 		m.rupees = rupees
+		m.keys = keyRing.count
 		m.sword = heldSword.isHeld ? combat.swords[heldSword.tier] : nil
 		m.armor = gear.armorTier >= 0 ? combat.armors[gear.armorTier] : nil
 		m.shield = gear.shieldTier >= 0 ? combat.shields[gear.shieldTier] : nil
@@ -945,7 +987,7 @@ final class GameScene: SKScene {
 
 	private func gainRupees(_ n: Int, palette: String = "rupee", fromBush: Bool = false) {
 		rupees += n
-		walletNode?.show(rupees)
+		updateWallet()
 		dropHaptic.impactOccurred()
 		messageBar?.show("ルピー ×\(n)", icons: fromBush ? [("bush", "bush")] : [("rupee", palette)])
 	}
@@ -969,7 +1011,11 @@ final class GameScene: SKScene {
 
 	private func checkStageTransition() {
 		guard let map, let rules, let w = walker, let layer = map.layers[layerName] else { return }
-		switch StageTravel(layer: layer, rules: rules).resolve(stageKey: stageKey, walker: w) {
+		let travel = StageTravel(layer: layer, rules: rules) { [layerName, cutBushes, keyRing] key in
+			let id = "\(layerName)/\(key)"
+			return (cutBushes[id] ?? []).union(keyRing.opened(in: id))
+		}
+		switch travel.resolve(stageKey: stageKey, walker: w) {
 		case nil:
 			enterIfOnEntrance(w)
 		case let .pushBack(x2, y2):
@@ -1002,7 +1048,7 @@ final class GameScene: SKScene {
 			self.layerName = nextLayer
 			self.stageKey = next
 			self.walker = Walker(stage: dest, rules: rules, x2: x2, y2: y2, dir: dir)
-			self.walker?.cleared = self.openCells
+			self.walker?.cleared = self.walkableCells
 			if let combat = self.combat {
 				self.defeats.moved(to: self.stageId, isField: self.layerName == "field", respawnMoves: combat.respawnMoves)
 			}
@@ -1159,6 +1205,9 @@ final class GameScene: SKScene {
 	private var openCells: Set<String> {
 		(cutBushes[stageId] ?? []).union(talks.filter { !story.isPresent($0.value) }.keys)
 	}
+
+	/// 歩けるようになったセル＝上の openCells と、開いた扉（扉は絵が残る＝描かない物には入れない）
+	private var walkableCells: Set<String> { openCells.union(keyRing.opened(in: stageId)) }
 
 	private var talkTarget: Talk? {
 		guard let walker else { return nil }

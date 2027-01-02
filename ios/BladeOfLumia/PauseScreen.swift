@@ -86,6 +86,7 @@ struct PauseModel {
 	var pieces = 0
 	var piecesPerHeart = 4
 	var rupees = 0
+	var keys = 0
 	var sword: CombatRules.SwordTier?
 	var armor: CombatRules.ArmorTier?
 	var shield: CombatRules.ShieldTier?
@@ -164,6 +165,10 @@ final class PauseNode: SKNode {
 			y -= 27
 		}
 		if m.pieces > 0 { row("heartQ\(min(3, m.pieces))", "heartHalf", "ハートのかけら \(m.pieces)/\(m.piecesPerHeart)") }
+		if m.keys > 0 {
+			addIcon("key", "key", 32, CGPoint(x: g.midX + 11, y: y))
+			addText("鍵 ×\(m.keys)", 13, "#ffffff", CGPoint(x: g.midX + 28, y: y))
+		}
 		row("rupee", "rupee", "\(m.rupees)")
 		row((m.sword ?? m.lowest?.sword)?.sprite ?? "", (m.sword ?? m.lowest?.sword)?.pal ?? "", m.sword.map { "\($0.name)（ATK\($0.atk)）" } ?? "剣なし", have: m.sword != nil)
 		row((m.armor ?? m.lowest?.armor)?.sprite ?? "", (m.armor ?? m.lowest?.armor)?.pal ?? "", m.armor.map { "\($0.name)（DEF\($0.def)）" } ?? "防具なし", have: m.armor != nil)
