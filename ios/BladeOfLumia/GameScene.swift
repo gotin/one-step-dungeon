@@ -22,7 +22,7 @@ final class GameScene: SKScene {
 	/// 画面を移る間（Web 版と同じく出てから 100ms 後に切り替える）は歩かない
 	private var isTransitioning = false
 
-	private var style: ControlStyle = ControlStyle(rawValue: UserDefaults.standard.string(forKey: "controlStyle") ?? "") ?? .stick
+	private var style: ControlStyle = ControlStyle(rawValue: UserDefaults.standard.string(forKey: "controlStyle") ?? "") ?? .dpad
 	private var control: MoveControl?
 	/// 外付けキーボード（シミュレータでは Mac のキーボード）
 	private var keyboard: KeyboardControl?
